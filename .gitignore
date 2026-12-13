@@ -10,3 +10,7 @@ coverage/
 data/
 scratch/
 .DS_Store
+
+# Demo media (real video + subtitles) is not versioned; see apps/web/public/media/LEIA-ME.md
+apps/web/public/media/*
+!apps/web/public/media/LEIA-ME.md
