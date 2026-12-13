@@ -18,9 +18,11 @@
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "smoke:ai": "nest build && node dist/scripts/smoke-ai.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
     "@checagem/shared": "0.1.0",
     "@nestjs/common": "^12.0.1",
     "@nestjs/core": "^12.0.1",
