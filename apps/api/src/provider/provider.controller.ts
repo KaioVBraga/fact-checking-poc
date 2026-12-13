@@ -1,6 +1,7 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, NotFoundException, Param, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { cueHash, type ClaimsResponse, type ClaimWithVerification, type CuesAccepted } from '@checagem/shared';
+import { parseOrThrow } from '../common/validation.js';
 import { ProviderService } from './provider.service.js';
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -18,15 +19,6 @@ const CuesBody = z.object({
     .min(1)
     .max(5),
 });
-
-function parseOrThrow<T>(schema: z.ZodType<T>, value: unknown): T {
-  const result = schema.safeParse(value);
-  if (!result.success) {
-    const issue = result.error.issues[0];
-    throw new BadRequestException(`Requisição inválida: ${issue.path.join('.') || 'corpo'} — ${issue.message}`);
-  }
-  return result.data;
-}
 
 /** The fact-checking provider's public API (hybrid architecture, Seminário 1). */
 @Controller('v1')
