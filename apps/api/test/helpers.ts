@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Test, type TestingModuleBuilder } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import { WebSocket } from 'ws';
@@ -15,6 +18,8 @@ export interface TestApp {
 export async function startApp(
   customize: (builder: TestingModuleBuilder) => TestingModuleBuilder = (b) => b,
 ): Promise<TestApp> {
+  // Never let a test touch the real data/ folder.
+  process.env.DATA_FILE ??= join(mkdtempSync(join(tmpdir(), 'api-test-')), 'store.json');
   const moduleRef = await customize(Test.createTestingModule({ imports: [AppModule] })).compile();
   const app = moduleRef.createNestApplication({ logger: false });
   await app.listen(0, '127.0.0.1');
@@ -62,10 +67,13 @@ export function closed(socket: WebSocket, timeoutMs = 2000): Promise<number> {
 }
 
 /** Polls `check` until it returns a truthy value. */
-export async function waitFor<T>(check: () => T | undefined | null | false, timeoutMs = 2000): Promise<T> {
+export async function waitFor<T>(
+  check: () => T | undefined | null | false | Promise<T | undefined | null | false>,
+  timeoutMs = 2000,
+): Promise<T> {
   const start = Date.now();
   for (;;) {
-    const value = check();
+    const value = await check();
     if (value) return value;
     if (Date.now() - start > timeoutMs) throw new Error('waitFor timed out');
     await new Promise((r) => setTimeout(r, 10));

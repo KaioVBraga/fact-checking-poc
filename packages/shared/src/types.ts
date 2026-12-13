@@ -56,11 +56,29 @@ export interface ClaimWithVerification {
   verification: Verification;
 }
 
+/** A caption window's processing state. */
+export type WindowStatus = 'processing' | 'done' | 'erro';
+
+/** `GET /v1/claims?cues=…` response (200). */
+export interface ClaimsResponse {
+  claims: ClaimWithVerification[];
+  /** True while a covering window is still being processed. */
+  pending: boolean;
+  /** pt-BR message when a covering window failed (retry with POST /v1/cues). */
+  error: string | null;
+}
+
+/** `POST /v1/cues` response (202). */
+export interface CuesAccepted {
+  windowKey: string;
+  status: WindowStatus;
+}
+
 /** Messages pushed on the provider's `/v1/live` WebSocket. */
 export type LiveMessage =
   | { type: 'verification.updated'; claim: Claim; verification: Verification }
   | { type: 'verification.deleted'; id: string; claimId: string }
-  | { type: 'window.done'; windowKey: string; claimCount: number };
+  | { type: 'window.updated'; windowKey: string; status: WindowStatus; claimCount: number; error: string | null };
 
 /** `GET /tv3/current-service` (ABNT NBR 25608 §C.6.3.1, Table C.8). serviceContextId is a URN. */
 export interface CurrentService {
