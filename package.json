@@ -1,0 +1,18 @@
+{
+  "name": "seminary-3-checagem-ao-vivo-poc",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "build:shared": "npm run build -w @checagem/shared",
+    "dev": "npm run build:shared && concurrently -k -n api,web -c blue,green \"npm run start:dev -w api\" \"npm run dev -w web\"",
+    "build": "npm run build:shared && npm run build -w api && npm run build -w web",
+    "lint": "npm run lint --workspaces --if-present",
+    "typecheck": "npm run build:shared && npm run typecheck --workspaces --if-present",
+    "test": "npm run build:shared && npm run test --workspaces --if-present",
+    "smoke:ai": "npm run build:shared && npm run smoke:ai -w api"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}
