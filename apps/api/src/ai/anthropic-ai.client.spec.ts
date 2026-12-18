@@ -43,20 +43,41 @@ function expectCleanRequest(body: Record<string, unknown>) {
 describe('AnthropicAiClient.extractClaims', () => {
   it('asks for structured claims at low effort and returns them', async () => {
     const { api, parse } = fakeApi();
-    parse.mockResolvedValue(message({ parsed_output: { claims: ['O desemprego caiu para 6%'] } }));
-    const claims = await new AnthropicAiClient(api).extractClaims('o desemprego caiu para 6%');
-    expect(claims).toEqual(['O desemprego caiu para 6%']);
+    parse.mockResolvedValue(
+      message({ parsed_output: { claims: [{ claim: 'O desemprego caiu para 6%.', quote: 'o desemprego caiu pra 6%' }] } }),
+    );
+    const claims = await new AnthropicAiClient(api).extractClaims('o desemprego caiu pra 6%');
+    expect(claims).toEqual([{ text: 'O desemprego caiu para 6%.', quote: 'o desemprego caiu pra 6%' }]);
     const body = parse.mock.calls[0][0];
     expectCleanRequest(body);
     expect(body.output_config.effort).toBe('low');
     expect(body.output_config.format.type).toBe('json_schema');
-    expect(JSON.stringify(body.messages)).toContain('o desemprego caiu para 6%');
+    expect(JSON.stringify(body.messages)).toContain('o desemprego caiu pra 6%');
   });
 
-  it('drops blank claims', async () => {
+  it('drops blank claims and trims quotes', async () => {
     const { api, parse } = fakeApi();
-    parse.mockResolvedValue(message({ parsed_output: { claims: ['  ', 'A inflação foi de 4%'] } }));
-    expect(await new AnthropicAiClient(api).extractClaims('x')).toEqual(['A inflação foi de 4%']);
+    parse.mockResolvedValue(
+      message({
+        parsed_output: {
+          claims: [
+            { claim: '  ', quote: 'x' },
+            { claim: 'A inflação foi de 4%.', quote: '  a inflação foi de 4%  ' },
+          ],
+        },
+      }),
+    );
+    expect(await new AnthropicAiClient(api).extractClaims('x')).toEqual([{ text: 'A inflação foi de 4%.', quote: 'a inflação foi de 4%' }]);
+  });
+
+  it('tells the model to keep the premises of rhetorical questions, with quotes, once each', async () => {
+    const { api, parse } = fakeApi();
+    parse.mockResolvedValue(message({ parsed_output: { claims: [] } }));
+    await new AnthropicAiClient(api).extractClaims('x');
+    const system = String(parse.mock.calls[0][0].system);
+    expect(system).toMatch(/pergunta/i);
+    expect(system).toMatch(/quote/);
+    expect(system).toMatch(/uma única vez|uma vez só|apenas uma vez/i);
   });
 
   it('turns a refusal into AiRefusalError with its category', async () => {

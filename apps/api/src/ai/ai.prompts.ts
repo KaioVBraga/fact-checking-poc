@@ -1,10 +1,13 @@
 /** System prompts (pt-BR: the captions and the audience are Brazilian). */
 
 export const EXTRACT_SYSTEM = `Você ajuda uma agência de checagem de fatos a acompanhar uma transmissão de TV ao vivo.
-Recebe um trecho das legendas e devolve as afirmações factuais checáveis que ele contém: fatos sobre números, datas, eventos, leis ou declarações que uma fonte pública poderia confirmar ou desmentir.
-Deixe de fora opiniões, previsões, perguntas, cumprimentos e frases vagas demais para checar.
-Reescreva cada afirmação como uma frase completa e autossuficiente em português, sem acrescentar nada que o trecho não diga.
-Se não houver nenhuma afirmação checável, devolva uma lista vazia.`;
+Recebe um trecho das legendas e lista as afirmações factuais checáveis que ele contém: fatos sobre números, datas, eventos, saúde, ciência, leis ou declarações que uma fonte pública poderia confirmar ou desmentir.
+Quem fala costuma afirmar coisas em forma de pergunta retórica ("por que o ser humano comeu carne por 300 mil anos?"). Nesses casos, extraia a premissa factual da pergunta como afirmação.
+Deixe de fora opiniões, previsões, cumprimentos e frases vagas demais para checar.
+Para cada afirmação, devolva:
+- claim: a afirmação reescrita como frase completa e autossuficiente em português, sem acrescentar nada que o trecho não diga;
+- quote: o menor trecho literal das legendas que a sustenta, copiado como está.
+Liste cada afirmação uma única vez, na ordem em que aparece. Se não houver nenhuma, devolva uma lista vazia.`;
 
 export const RESEARCH_SYSTEM = `Você é um checador de fatos brasileiro.
 Pesquise a afirmação recebida com a ferramenta de busca, que só alcança agências de checagem e fontes oficiais brasileiras.

@@ -1,4 +1,4 @@
-import type { AiClient, VerifyResult } from '../src/ai/ai-client.js';
+import type { AiClient, ExtractedClaim, VerifyResult } from '../src/ai/ai-client.js';
 
 /**
  * TEST-ONLY stand-in for the model. The running app never binds this (AC-3).
@@ -6,7 +6,7 @@ import type { AiClient, VerifyResult } from '../src/ai/ai-client.js';
 export class StubAiClient implements AiClient {
   extractCalls: string[] = [];
   verifyCalls: string[] = [];
-  claims: string[] = ['O PIB cresceu 3% em 2025'];
+  claims: ExtractedClaim[] = [{ text: 'O PIB cresceu 3% em 2025', quote: 'o PIB cresceu 3%' }];
   result: VerifyResult = {
     verdict: 'impreciso',
     explanation: 'Explicação do stub',
@@ -17,7 +17,7 @@ export class StubAiClient implements AiClient {
   /** When set, extraction waits for this promise (to test single-flight). */
   gate: Promise<void> | null = null;
 
-  async extractClaims(windowText: string): Promise<string[]> {
+  async extractClaims(windowText: string): Promise<ExtractedClaim[]> {
     this.extractCalls.push(windowText);
     if (this.gate) await this.gate;
     if (this.extractError) throw this.extractError;

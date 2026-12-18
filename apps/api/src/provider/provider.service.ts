@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import type { Claim, ClaimsResponse, ClaimWithVerification, CueRef, CuesAccepted, Verification } from '@checagem/shared';
-import { AI_CLIENT, type AiClient } from '../ai/ai-client.js';
+import { AI_CLIENT, type AiClient, type ExtractedClaim } from '../ai/ai-client.js';
 import { LiveService } from '../realtime/live.service.js';
 import { Store, type WindowRecord } from '../store/store.js';
 
@@ -97,7 +97,7 @@ export class ProviderService implements OnModuleInit {
   }
 
   private async process(window: WindowRecord): Promise<void> {
-    let texts: string[];
+    let texts: ExtractedClaim[];
     try {
       texts = (await this.ai.extractClaims(window.text)).slice(0, MAX_CLAIMS_PER_WINDOW);
     } catch (error) {
@@ -106,7 +106,7 @@ export class ProviderService implements OnModuleInit {
       return;
     }
 
-    const created = texts.map((text) => this.createClaim(window, text));
+    const created = texts.map((extracted) => this.createClaim(window, extracted));
     this.saveWindow({ ...window, claimIds: [...window.claimIds, ...created.map((c) => c.claim.id)], updatedAt: now() });
 
     await Promise.all(created.map((item) => this.verify(item, window.text)));
@@ -114,14 +114,14 @@ export class ProviderService implements OnModuleInit {
     this.saveWindow({ ...current, status: 'done', error: null, updatedAt: now() });
   }
 
-  private createClaim(window: WindowRecord, text: string): ClaimWithVerification {
+  private createClaim(window: WindowRecord, { text, quote }: ExtractedClaim): ClaimWithVerification {
     const claim: Claim = {
       id: randomUUID(),
       serviceContextId: window.serviceContextId,
       windowKey: window.windowKey,
       cueHashes: window.cueHashes,
       text,
-      quote: '',
+      quote,
       segmentStart: 0,
       createdAt: now(),
     };

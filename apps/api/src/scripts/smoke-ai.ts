@@ -24,7 +24,7 @@ async function main(): Promise<void> {
     console.log('Nenhuma afirmação extraída; nada a verificar.');
     return;
   }
-  const result = await timed('Verificação', () => ai.verifyClaim(claims[0], SAMPLE));
+  const result = await timed('Verificação', () => ai.verifyClaim(claims[0].text, SAMPLE));
   console.log(`\nVeredito: ${result.verdict}\nExplicação: ${result.explanation}`);
   console.log('Fontes:');
   for (const s of result.sources) console.log(`  - ${s.title} <${s.url}>`);

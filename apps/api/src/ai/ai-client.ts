@@ -1,5 +1,11 @@
 import type { Source, Verdict } from '@checagem/shared';
 
+/** A checkable claim and the speaker's words it came from. */
+export interface ExtractedClaim {
+  text: string;
+  quote: string;
+}
+
 export interface VerifyResult {
   verdict: Verdict;
   explanation: string;
@@ -11,8 +17,8 @@ export interface VerifyResult {
  * only tests substitute it.
  */
 export interface AiClient {
-  /** Checkable factual claims in a caption window (empty when there are none). */
-  extractClaims(windowText: string): Promise<string[]>;
+  /** Checkable factual claims in a caption window, each with its quote (empty when there are none). */
+  extractClaims(windowText: string): Promise<ExtractedClaim[]>;
   /** Verifies one claim against web evidence. `context` is the caption window. */
   verifyClaim(claim: string, context: string): Promise<VerifyResult>;
 }

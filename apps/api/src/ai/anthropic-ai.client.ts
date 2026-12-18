@@ -2,7 +2,14 @@ import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
 import { VERDICTS, type Source } from '@checagem/shared';
-import { AiOutputError, AiRefusalError, AiUnavailableError, type AiClient, type VerifyResult } from './ai-client.js';
+import {
+  AiOutputError,
+  AiRefusalError,
+  AiUnavailableError,
+  type AiClient,
+  type ExtractedClaim,
+  type VerifyResult,
+} from './ai-client.js';
 import { AI_BETAS, AI_MODEL, EFFORT, MAX_RESUMES, MAX_SEARCHES } from './ai.config.js';
 import { EXTRACT_SYSTEM, JUDGE_SYSTEM, RESEARCH_SYSTEM, extractPrompt, judgePrompt, researchPrompt } from './ai.prompts.js';
 import { ALLOWED_DOMAINS, isAllowedSource } from './sources.config.js';
@@ -13,7 +20,7 @@ type BetaMessageParam = Anthropic.Beta.Messages.BetaMessageParam;
 /** The slice of the SDK this client uses; tests pass a fake with the same shape. */
 export type MessagesApi = Pick<Anthropic, 'beta'>;
 
-const ClaimsSchema = z.object({ claims: z.array(z.string()) });
+const ClaimsSchema = z.object({ claims: z.array(z.object({ claim: z.string(), quote: z.string() })) });
 const VerdictSchema = z.object({ verdict: z.enum(VERDICTS), explanation: z.string() });
 
 const COMMON = { model: AI_MODEL, betas: [...AI_BETAS], fallbacks: 'default' as const };
@@ -46,7 +53,7 @@ function mapError(error: unknown): unknown {
 export class AnthropicAiClient implements AiClient {
   constructor(private readonly api: MessagesApi = new Anthropic()) {}
 
-  async extractClaims(windowText: string): Promise<string[]> {
+  async extractClaims(windowText: string): Promise<ExtractedClaim[]> {
     try {
       const message = await this.api.beta.messages.parse({
         ...COMMON,
@@ -57,7 +64,9 @@ export class AnthropicAiClient implements AiClient {
       });
       checkStop(message);
       if (!message.parsed_output) throw new AiOutputError('Resposta do modelo fora do formato esperado');
-      return message.parsed_output.claims.map((c) => c.trim()).filter(Boolean);
+      return message.parsed_output.claims
+        .map((c) => ({ text: c.claim.trim(), quote: c.quote.trim() }))
+        .filter((c) => c.text.length > 0);
     } catch (error) {
       throw mapError(error);
     }
