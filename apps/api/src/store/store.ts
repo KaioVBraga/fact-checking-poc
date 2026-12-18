@@ -7,6 +7,8 @@ export interface WindowRecord {
   serviceContextId: string;
   cueHashes: string[];
   text: string;
+  /** Start (seconds) of the 30 s segment of the window's earliest cue (0 for older data). */
+  segmentStart: number;
   status: WindowStatus;
   error: string | null;
   claimIds: string[];

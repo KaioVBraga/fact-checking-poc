@@ -32,7 +32,7 @@ describe('JsonFileStore', () => {
   it('round-trips windows, claims and verifications through the file', () => {
     const path = file();
     const a = new JsonFileStore(path);
-    a.saveWindow({ windowKey: 'a,b', serviceContextId: 'urn:x', cueHashes: ['a', 'b'], text: 't', status: 'done', error: null, claimIds: ['cl1'], updatedAt: 'now' });
+    a.saveWindow({ windowKey: 'a,b', serviceContextId: 'urn:x', cueHashes: ['a', 'b'], text: 't', segmentStart: 0, status: 'done', error: null, claimIds: ['cl1'], updatedAt: 'now' });
     a.saveClaim(claim);
     a.saveVerification(verification);
     a.flush();
@@ -48,7 +48,7 @@ describe('JsonFileStore', () => {
 
   it('deletes a verification together with its claim', () => {
     const s = new JsonFileStore(file());
-    s.saveWindow({ windowKey: 'a,b', serviceContextId: 'urn:x', cueHashes: ['a', 'b'], text: 't', status: 'done', error: null, claimIds: ['cl1'], updatedAt: 'now' });
+    s.saveWindow({ windowKey: 'a,b', serviceContextId: 'urn:x', cueHashes: ['a', 'b'], text: 't', segmentStart: 0, status: 'done', error: null, claimIds: ['cl1'], updatedAt: 'now' });
     s.saveClaim(claim);
     s.saveVerification(verification);
     expect(s.deleteVerification('v1')).toEqual(claim);

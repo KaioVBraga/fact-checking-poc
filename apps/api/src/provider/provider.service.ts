@@ -1,12 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
-import type { Claim, ClaimsResponse, ClaimWithVerification, CueRef, CuesAccepted, Verification } from '@checagem/shared';
+import {
+  SEGMENT_SECONDS,
+  segmentOf,
+  type Claim,
+  type ClaimsResponse,
+  type ClaimWithVerification,
+  type CueRef,
+  type CuesAccepted,
+  type Verification,
+  type VerificationStatus,
+} from '@checagem/shared';
 import { AI_CLIENT, type AiClient, type ExtractedClaim } from '../ai/ai-client.js';
 import { LiveService } from '../realtime/live.service.js';
 import { Store, type WindowRecord } from '../store/store.js';
 
-/** At most this many claims are verified per caption window (cost control). */
-export const MAX_CLAIMS_PER_WINDOW = 3;
+/** At most this many claims are listed per caption window. Extraction is cheap; verification is on demand. */
+export const MAX_CLAIMS_PER_WINDOW = 8;
 
 const now = () => new Date().toISOString();
 
@@ -17,13 +27,15 @@ function failureMessage(error: unknown): string {
 
 /**
  * The fact-checking provider of the hybrid architecture: a cache keyed by cue hash,
- * one AI pipeline per new window (single-flight), verdicts provisional until a
- * person confirms them.
+ * one claim extraction per new window (single-flight), one verification per claim
+ * only when someone asks for it (single-flight per claim), and verdicts provisional
+ * until a person confirms them.
  */
 @Injectable()
 export class ProviderService implements OnModuleInit {
   private readonly logger = new Logger(ProviderService.name);
   private readonly inflight = new Map<string, Promise<void>>();
+  private readonly verifying = new Map<string, Promise<void>>();
 
   constructor(
     private readonly store: Store,
@@ -67,7 +79,7 @@ export class ProviderService implements OnModuleInit {
     return this.withVerification(id);
   }
 
-  /** Accepts a caption window; starts the AI pipeline unless it is cached or running. */
+  /** Accepts a caption window; starts claim extraction unless it is cached or running. */
   submit(serviceContextId: string, cues: CueRef[]): CuesAccepted {
     const cueHashes = [...new Set(cues.map((c) => c.hash))].sort();
     const windowKey = cueHashes.join(',');
@@ -80,6 +92,7 @@ export class ProviderService implements OnModuleInit {
       serviceContextId,
       cueHashes,
       text: [...cues].sort((a, b) => a.begin - b.begin).map((c) => c.text.trim()).join(' '),
+      segmentStart: segmentOf(Math.min(...cues.map((c) => c.begin))) * SEGMENT_SECONDS,
       status: 'processing',
       error: null,
       claimIds: existing?.claimIds ?? [],
@@ -91,9 +104,29 @@ export class ProviderService implements OnModuleInit {
     return { windowKey, status: 'processing' };
   }
 
-  /** Resolves when every running pipeline has finished (used on shutdown and in tests). */
+  /**
+   * Verifies one claim on demand. Starts the AI only for a claim nobody verified yet
+   * (or whose last attempt failed); otherwise returns the current status: one
+   * verification per claim for every viewer. Undefined when the claim is unknown or rejected.
+   */
+  requestVerification(claimId: string): VerificationStatus | undefined {
+    const found = this.withVerification(claimId);
+    if (!found || found.verification.status === 'rejeitado') return undefined;
+    const { claim, verification } = found;
+    if (this.verifying.has(claimId)) return 'verificando';
+    if (verification.status !== 'nao_verificada' && verification.status !== 'erro') return verification.status;
+
+    const started: Verification = { ...verification, status: 'verificando', error: null, updatedAt: now() };
+    this.saveVerification(claim, started);
+    const context = this.store.getWindow(claim.windowKey)?.text ?? claim.text;
+    const run = this.verify({ claim, verification: started }, context).finally(() => this.verifying.delete(claimId));
+    this.verifying.set(claimId, run);
+    return 'verificando';
+  }
+
+  /** Resolves when every running extraction and verification has finished (shutdown and tests). */
   async idle(): Promise<void> {
-    await Promise.allSettled(this.inflight.values());
+    await Promise.allSettled([...this.inflight.values(), ...this.verifying.values()]);
   }
 
   private async process(window: WindowRecord): Promise<void> {
@@ -107,11 +140,13 @@ export class ProviderService implements OnModuleInit {
     }
 
     const created = texts.map((extracted) => this.createClaim(window, extracted));
-    this.saveWindow({ ...window, claimIds: [...window.claimIds, ...created.map((c) => c.claim.id)], updatedAt: now() });
-
-    await Promise.all(created.map((item) => this.verify(item, window.text)));
-    const current = this.store.getWindow(window.windowKey) ?? window;
-    this.saveWindow({ ...current, status: 'done', error: null, updatedAt: now() });
+    this.saveWindow({
+      ...window,
+      claimIds: [...window.claimIds, ...created.map((c) => c.claim.id)],
+      status: 'done',
+      error: null,
+      updatedAt: now(),
+    });
   }
 
   private createClaim(window: WindowRecord, { text, quote }: ExtractedClaim): ClaimWithVerification {
@@ -122,13 +157,13 @@ export class ProviderService implements OnModuleInit {
       cueHashes: window.cueHashes,
       text,
       quote,
-      segmentStart: 0,
+      segmentStart: window.segmentStart,
       createdAt: now(),
     };
     const verification: Verification = {
       id: randomUUID(),
       claimId: claim.id,
-      status: 'verificando',
+      status: 'nao_verificada',
       verdict: null,
       explanation: '',
       sources: [],
@@ -146,14 +181,22 @@ export class ProviderService implements OnModuleInit {
       const result = await this.ai.verifyClaim(claim.text, context);
       // A person may have deleted or edited it meanwhile; never overwrite their decision.
       const latest = this.store.getVerification(verification.id);
-      if (!latest || latest.by === 'humano') return;
+      if (!latest || this.editedByHumanSince(latest, verification)) return;
       this.saveVerification(claim, { ...latest, status: 'provisorio', ...result, by: 'ia', error: null, updatedAt: now() });
     } catch (error) {
       this.logger.error(`Verificação falhou para "${claim.text}": ${String(error)}`);
       const latest = this.store.getVerification(verification.id);
-      if (!latest || latest.by === 'humano') return;
+      if (!latest || this.editedByHumanSince(latest, verification)) return;
       this.saveVerification(claim, { ...latest, status: 'erro', verdict: null, error: failureMessage(error), updatedAt: now() });
     }
+  }
+
+  /**
+   * True when someone changed the verification after this AI run started. While a claim is
+   * being verified (single-flight), only a person in the admin can change it.
+   */
+  private editedByHumanSince(latest: Verification, started: Verification): boolean {
+    return JSON.stringify(latest) !== JSON.stringify(started);
   }
 
   private withVerification(claimId: string): ClaimWithVerification | undefined {

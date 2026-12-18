@@ -22,6 +22,11 @@ export class JsonFileStore extends Store implements OnApplicationShutdown {
   constructor(private readonly file: string) {
     super();
     if (existsSync(file)) this.data = JSON.parse(readFileSync(file, 'utf8')) as FileShape;
+    for (const w of Object.values(this.data.windows)) w.segmentStart ??= 0;
+    for (const c of Object.values(this.data.claims)) {
+      c.quote ??= '';
+      c.segmentStart ??= 0;
+    }
   }
 
   getWindow(windowKey: string): WindowRecord | undefined {

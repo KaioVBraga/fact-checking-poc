@@ -6,6 +6,7 @@ import type { AiClient, ExtractedClaim, VerifyResult } from '../src/ai/ai-client
 export class StubAiClient implements AiClient {
   extractCalls: string[] = [];
   verifyCalls: string[] = [];
+  verifyContexts: string[] = [];
   claims: ExtractedClaim[] = [{ text: 'O PIB cresceu 3% em 2025', quote: 'o PIB cresceu 3%' }];
   result: VerifyResult = {
     verdict: 'impreciso',
@@ -24,8 +25,9 @@ export class StubAiClient implements AiClient {
     return this.claims;
   }
 
-  async verifyClaim(claim: string): Promise<VerifyResult> {
+  async verifyClaim(claim: string, context = ''): Promise<VerifyResult> {
     this.verifyCalls.push(claim);
+    this.verifyContexts.push(context);
     if (this.verifyError) throw this.verifyError;
     return this.result;
   }

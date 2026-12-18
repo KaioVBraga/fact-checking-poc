@@ -2,15 +2,16 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
-import { cueHash, type ClaimWithVerification, type CueRef, type LiveMessage } from '@checagem/shared';
+import { cueHash, type ClaimsResponse, type ClaimWithVerification, type CueRef, type LiveMessage } from '@checagem/shared';
 import { AI_CLIENT } from '../src/ai/ai-client.js';
 import { StubAiClient } from './stub-ai-client.js';
 import { collect, connect, startApp, waitFor, type TestApp } from './helpers.js';
 
 const SVC = 'urn:tv3:service:checagem-ao-vivo-poc';
 
-async function window(...texts: string[]): Promise<CueRef[]> {
-  return Promise.all(texts.map(async (text, i) => ({ hash: await cueHash(SVC, text), text, begin: i })));
+/** Cues with begin times starting at `from` seconds, one per second. */
+async function window(texts: string[], from = 0): Promise<CueRef[]> {
+  return Promise.all(texts.map(async (text, i) => ({ hash: await cueHash(SVC, text), text, begin: from + i })));
 }
 
 describe('fact-checking provider (/v1)', () => {
@@ -32,124 +33,210 @@ describe('fact-checking provider (/v1)', () => {
     request(t.http).get('/v1/claims').query({ cues: cues.map((c) => c.hash).join(',') });
   const post = (cues: CueRef[], serviceContextId = SVC) =>
     request(t.http).post('/v1/cues').send({ serviceContextId, cues });
+  const verify = (id: string) => request(t.http).post(`/v1/claims/${id}/verify`);
 
-  it('answers 404 for a window nobody has checked yet', async () => {
-    await claimsFor(await window('a', 'b')).expect(404);
-  });
-
-  it('runs the AI on POST and then serves the provisional verdict from cache', async () => {
-    const cues = await window('O PIB cresceu', '3% em 2025');
-    const accepted = await post(cues).expect(202);
-    expect(accepted.body.status).toBe('processing');
-
-    const res = await waitFor(async () => {
-      const r = await claimsFor(cues);
-      return r.status === 200 && !r.body.pending ? r.body : null;
-    });
-    expect(res.claims).toHaveLength(1);
-    const item = res.claims[0] as ClaimWithVerification;
-    expect(item.claim.text).toBe('O PIB cresceu 3% em 2025');
-    expect(item.verification).toMatchObject({ status: 'provisorio', verdict: 'impreciso', by: 'ia' });
-    expect(ai.extractCalls).toEqual(['O PIB cresceu 3% em 2025']);
-  });
-
-  it('is a cache hit when every requested cue was covered by earlier windows', async () => {
-    const all = await window('a', 'b', 'c');
-    await post(all).expect(202);
-    await waitFor(() => ai.verifyCalls.length === 1);
-    await claimsFor(all.slice(1)).expect(200);
-    await claimsFor([...all.slice(1), ...(await window('z'))]).expect(404);
-  });
-
-  it('runs one pipeline for concurrent POSTs of the same window (single-flight)', async () => {
-    let open!: () => void;
-    ai.gate = new Promise((r) => (open = r));
-    const cues = await window('x', 'y');
-    const [a, b] = await Promise.all([post(cues), post([...cues].reverse())]);
-    expect(a.status).toBe(202);
-    expect(b.status).toBe(202);
-    expect(a.body.windowKey).toBe(b.body.windowKey);
-    open();
-    await waitFor(() => ai.verifyCalls.length === 1);
-    expect(ai.extractCalls).toHaveLength(1);
-  });
-
-  it('rejects a cue whose hash does not match its text (cache poisoning)', async () => {
-    const [cue] = await window('texto verdadeiro');
-    const res = await post([{ ...cue, text: 'texto trocado' }]).expect(400);
-    expect(res.body.message).toMatch(/hash/i);
-    expect(ai.extractCalls).toHaveLength(0);
-  });
-
-  it('validates the body', async () => {
-    await post([]).expect(400);
-    await post(await window('1', '2', '3', '4', '5', '6')).expect(400);
-    await request(t.http).post('/v1/cues').send({ cues: await window('a') }).expect(400);
-    await request(t.http).get('/v1/claims').expect(400);
-  });
-
-  it('records an AI failure as status "erro", never as a verdict', async () => {
-    ai.verifyError = new Error('rede caiu');
-    const cues = await window('falha');
+  /** POSTs a window and waits until its extraction finished. */
+  async function listed(cues: CueRef[]): Promise<ClaimsResponse> {
     await post(cues).expect(202);
     const res = await waitFor(async () => {
       const r = await claimsFor(cues);
       return r.status === 200 && !r.body.pending ? r : null;
     });
-    const v = (res.body.claims[0] as ClaimWithVerification).verification;
-    expect(v.status).toBe('erro');
-    expect(v.verdict).toBeNull();
-    expect(v.error).toBeTruthy();
+    return res.body as ClaimsResponse;
+  }
+
+  async function verdictOf(id: string): Promise<ClaimWithVerification> {
+    return waitFor(async () => {
+      const r = await request(t.http).get(`/v1/claims/${id}`);
+      return r.status === 200 && r.body.verification.status !== 'verificando' ? (r.body as ClaimWithVerification) : null;
+    });
+  }
+
+  describe('listing (POST /v1/cues = extraction only)', () => {
+    it('answers 404 for a window nobody has listed yet', async () => {
+      await claimsFor(await window(['a', 'b'])).expect(404);
+    });
+
+    it('extracts claims as nao_verificada, with quotes, and verifies nothing', async () => {
+      const cues = await window(['O PIB cresceu', '3% em 2025'], 65);
+      const res = await listed(cues);
+      expect(res.claims).toHaveLength(1);
+      expect(res.claims[0].claim).toMatchObject({ text: 'O PIB cresceu 3% em 2025', quote: 'o PIB cresceu 3%', segmentStart: 60 });
+      expect(res.claims[0].verification).toMatchObject({ status: 'nao_verificada', verdict: null, by: null });
+      expect(ai.extractCalls).toEqual(['O PIB cresceu 3% em 2025']);
+      expect(ai.verifyCalls).toEqual([]);
+    });
+
+    it('keeps up to 8 claims per window', async () => {
+      ai.claims = Array.from({ length: 10 }, (_, i) => ({ text: `afirmação ${i}`, quote: `q${i}` }));
+      const res = await listed(await window(['muitas']));
+      expect(res.claims).toHaveLength(8);
+    });
+
+    it('is a cache hit when every requested cue was covered by earlier windows', async () => {
+      const all = await window(['a', 'b', 'c']);
+      await listed(all);
+      await claimsFor(all.slice(1)).expect(200);
+      await claimsFor([...all.slice(1), ...(await window(['z']))]).expect(404);
+    });
+
+    it('runs one extraction for concurrent POSTs of the same window (single-flight)', async () => {
+      let open!: () => void;
+      ai.gate = new Promise((r) => (open = r));
+      const cues = await window(['x', 'y']);
+      const [a, b] = await Promise.all([post(cues), post([...cues].reverse())]);
+      expect(a.body.windowKey).toBe(b.body.windowKey);
+      open();
+      await waitFor(async () => (await claimsFor(cues)).body.pending === false);
+      expect(ai.extractCalls).toHaveLength(1);
+    });
+
+    it('accepts a 30 s segment of up to 40 cues and rejects 41', async () => {
+      await post(await window(Array.from({ length: 40 }, (_, i) => `c${i}`))).expect(202);
+      await post(await window(Array.from({ length: 41 }, (_, i) => `d${i}`))).expect(400);
+    });
+
+    it('rejects a cue whose hash does not match its text (cache poisoning)', async () => {
+      const [cue] = await window(['texto verdadeiro']);
+      const res = await post([{ ...cue, text: 'texto trocado' }]).expect(400);
+      expect(res.body.message).toMatch(/hash/i);
+      expect(ai.extractCalls).toHaveLength(0);
+    });
+
+    it('validates the body and the query', async () => {
+      await post([]).expect(400);
+      await request(t.http).post('/v1/cues').send({ cues: await window(['a']) }).expect(400);
+      await request(t.http).get('/v1/claims').expect(400);
+    });
+
+    it('marks the window as failed when extraction fails, and lets a new POST retry it', async () => {
+      ai.extractError = new Error('sem credencial');
+      const cues = await window(['retry']);
+      await post(cues).expect(202);
+      const failed = await waitFor(async () => {
+        const r = await claimsFor(cues);
+        return r.status === 200 && r.body.error ? r : null;
+      });
+      expect(failed.body.claims).toEqual([]);
+      ai.extractError = null;
+      expect((await post(cues).expect(202)).body.status).toBe('processing');
+      await waitFor(async () => (await claimsFor(cues)).body.claims?.length === 1);
+    });
+
+    it('returns an empty list for a window without checkable claims', async () => {
+      ai.claims = [];
+      expect((await listed(await window(['bom dia']))).claims).toEqual([]);
+    });
   });
 
-  it('marks the window as failed when extraction fails, and lets a new POST retry it', async () => {
-    ai.extractError = new Error('sem credencial');
-    const cues = await window('retry');
-    await post(cues).expect(202);
-    const failed = await waitFor(async () => {
-      const r = await claimsFor(cues);
-      return r.status === 200 && r.body.error ? r : null;
-    });
-    expect(failed.body.claims).toEqual([]);
-    ai.extractError = null;
-    const again = await post(cues).expect(202);
-    expect(again.body.status).toBe('processing');
-    await waitFor(() => ai.verifyCalls.length === 1);
-  });
+  describe('verifying one claim (POST /v1/claims/:id/verify)', () => {
+    it('verifies only the clicked claim and pushes verificando, then provisorio', async () => {
+      ai.claims = [
+        { text: 'Primeira afirmação', quote: 'primeira' },
+        { text: 'Segunda afirmação', quote: 'segunda' },
+      ];
+      const res = await listed(await window(['duas afirmações']));
+      const second = res.claims.find((c) => c.claim.text === 'Segunda afirmação')!;
+      const live = await connect(`${t.ws}/v1/live`);
+      const messages = collect<LiveMessage>(live);
 
-  it('returns an empty list for a window without checkable claims', async () => {
-    ai.claims = [];
-    const cues = await window('bom dia');
-    await post(cues).expect(202);
-    const res = await waitFor(async () => {
-      const r = await claimsFor(cues);
-      return r.status === 200 && !r.body.pending ? r : null;
+      const accepted = await verify(second.claim.id).expect(202);
+      expect(accepted.body.status).toBe('verificando');
+      const done = await verdictOf(second.claim.id);
+
+      expect(done.verification).toMatchObject({ status: 'provisorio', verdict: 'impreciso', by: 'ia' });
+      expect(ai.verifyCalls).toEqual(['Segunda afirmação']);
+      await waitFor(() => messages.filter((m) => m.type === 'verification.updated').length >= 2);
+      const statuses = messages.flatMap((m) => (m.type === 'verification.updated' ? [m.verification.status] : []));
+      expect(statuses).toEqual(['verificando', 'provisorio']);
+      const first = res.claims.find((c) => c.claim.text === 'Primeira afirmação')!;
+      expect((await request(t.http).get(`/v1/claims/${first.claim.id}`)).body.verification.status).toBe('nao_verificada');
+      live.close();
     });
-    expect(res.body.claims).toEqual([]);
-    expect(ai.verifyCalls).toHaveLength(0);
+
+    it('passes the window text as context', async () => {
+      const res = await listed(await window(['contexto', 'do trecho']));
+      await verify(res.claims[0].claim.id).expect(202);
+      await verdictOf(res.claims[0].claim.id);
+      expect(ai.verifyContexts).toEqual(['contexto do trecho']);
+    });
+
+    it('runs one verification for concurrent clicks (single-flight per claim)', async () => {
+      const { claims } = await listed(await window(['concorrente']));
+      const id = claims[0].claim.id;
+      await Promise.all([verify(id), verify(id), verify(id)]);
+      await verdictOf(id);
+      expect(ai.verifyCalls).toHaveLength(1);
+    });
+
+    it('does not verify again a claim that already has a verdict (cache hit)', async () => {
+      const { claims } = await listed(await window(['já verificada']));
+      const id = claims[0].claim.id;
+      await verify(id).expect(202);
+      await verdictOf(id);
+      const again = await verify(id).expect(202);
+      expect(again.body.status).toBe('provisorio');
+      expect(ai.verifyCalls).toHaveLength(1);
+    });
+
+    it('records an AI failure as erro, never as a verdict, and retries on the next click', async () => {
+      ai.verifyError = new Error('rede caiu');
+      const { claims } = await listed(await window(['falha']));
+      const id = claims[0].claim.id;
+      await verify(id).expect(202);
+      const failed = await verdictOf(id);
+      expect(failed.verification).toMatchObject({ status: 'erro', verdict: null });
+      expect(failed.verification.error).toBeTruthy();
+
+      ai.verifyError = null;
+      await verify(id).expect(202);
+      expect((await verdictOf(id)).verification.status).toBe('provisorio');
+      expect(ai.verifyCalls).toHaveLength(2);
+    });
+
+    it('answers 404 for an unknown or rejected claim', async () => {
+      await verify('nope').expect(404);
+      const { claims } = await listed(await window(['rejeitada']));
+      const v = claims[0].verification;
+      await request(t.http).patch(`/v1/admin/verifications/${v.id}`).send({ status: 'rejeitado' }).expect(200);
+      await verify(claims[0].claim.id).expect(404);
+    });
+
+    it('still completes when a person edited the claim before anyone asked to verify it', async () => {
+      const { claims } = await listed(await window(['editada antes']));
+      const { claim, verification } = claims[0];
+      await request(t.http).patch(`/v1/admin/verifications/${verification.id}`).send({ explanation: 'Nota do editor.' }).expect(200);
+      await verify(claim.id).expect(202);
+      expect((await verdictOf(claim.id)).verification).toMatchObject({ status: 'provisorio', by: 'ia' });
+    });
+
+    it('never overwrites a human decision with an AI result that finishes later', async () => {
+      let open!: () => void;
+      const gate = new Promise<void>((r) => (open = r));
+      const original = ai.verifyClaim.bind(ai);
+      ai.verifyClaim = async (claim: string, context: string) => {
+        await gate;
+        return original(claim, context);
+      };
+      const { claims } = await listed(await window(['corrida']));
+      const { claim, verification } = claims[0];
+      await verify(claim.id).expect(202);
+      await request(t.http)
+        .patch(`/v1/admin/verifications/${verification.id}`)
+        .send({ verdict: 'verdadeiro', explanation: 'Humano primeiro.' })
+        .expect(200);
+      open();
+      await waitFor(() => ai.verifyCalls.length === 1);
+      await new Promise((r) => setTimeout(r, 50));
+      const after = await request(t.http).get(`/v1/claims/${claim.id}`).expect(200);
+      expect(after.body.verification).toMatchObject({ verdict: 'verdadeiro', by: 'humano' });
+    });
   });
 
   it('serves one claim by id, and 404 for an unknown one', async () => {
-    const cues = await window('um');
-    await post(cues).expect(202);
-    await waitFor(() => ai.verifyCalls.length === 1);
-    const list = await waitFor(async () => {
-      const r = await claimsFor(cues);
-      return r.status === 200 && r.body.claims.length ? r : null;
-    });
-    const id = list.body.claims[0].claim.id;
-    const one = await request(t.http).get(`/v1/claims/${id}`).expect(200);
-    expect(one.body.claim.id).toBe(id);
+    const { claims } = await listed(await window(['um']));
+    const id = claims[0].claim.id;
+    expect((await request(t.http).get(`/v1/claims/${id}`).expect(200)).body.claim.id).toBe(id);
     await request(t.http).get('/v1/claims/nope').expect(404);
-  });
-
-  it('pushes verificando, then provisorio, then window.done on /v1/live', async () => {
-    const live = await connect(`${t.ws}/v1/live`);
-    const messages = collect<LiveMessage>(live);
-    await post(await window('ao vivo')).expect(202);
-    await waitFor(() => messages.some((m) => m.type === 'window.updated' && m.status === 'done'));
-    const statuses = messages.flatMap((m) => (m.type === 'verification.updated' ? [m.verification.status] : []));
-    expect(statuses).toEqual(['verificando', 'provisorio']);
-    live.close();
   });
 });

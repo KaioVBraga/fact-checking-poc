@@ -1,4 +1,5 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, NotFoundException, Param, Post, Query } from '@nestjs/common';
+import type { VerificationStatus } from '@checagem/shared';
 import { z } from 'zod';
 import { cueHash, type ClaimsResponse, type ClaimWithVerification, type CuesAccepted } from '@checagem/shared';
 import { parseOrThrow } from '../common/validation.js';
@@ -17,7 +18,7 @@ const CuesBody = z.object({
       }),
     )
     .min(1)
-    .max(5),
+    .max(40),
 });
 
 /** The fact-checking provider's public API (hybrid architecture, Seminário 1). */
@@ -44,7 +45,16 @@ export class ProviderController {
     return found;
   }
 
-  /** Submits a caption window for checking. Each hash must match its text. */
+  /** Verifies one listed claim on demand (single-flight per claim; a verified claim is not re-run). */
+  @Post('claims/:id/verify')
+  @HttpCode(202)
+  verify(@Param('id') id: string): { status: VerificationStatus } {
+    const status = this.provider.requestVerification(id);
+    if (!status) throw new NotFoundException('Afirmação não encontrada');
+    return { status };
+  }
+
+  /** Submits a caption window to list its claims. Each hash must match its text. */
   @Post('cues')
   @HttpCode(202)
   async submit(@Body() body: unknown): Promise<CuesAccepted> {

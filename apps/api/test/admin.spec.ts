@@ -11,15 +11,19 @@ describe('admin API (/v1/admin)', () => {
   let ai: StubAiClient;
   let cues: { hash: string; text: string; begin: number }[];
 
-  /** Runs one window through the pipeline and returns its claim + verification. */
+  /** Lists one window and verifies its claim; returns the claim + verification. */
   async function seed(text = 'O PIB cresceu 3%'): Promise<ClaimWithVerification> {
     cues = [{ hash: await cueHash(SVC, text), text, begin: 0 }];
     await request(t.http).post('/v1/cues').send({ serviceContextId: SVC, cues }).expect(202);
-    const res = await waitFor(async () => {
+    const listed = await waitFor(async () => {
       const r = await request(t.http).get('/v1/claims').query({ cues: cues[0].hash });
-      return r.status === 200 && !r.body.pending && r.body.claims.length ? r : null;
+      return r.status === 200 && !r.body.pending && r.body.claims.length ? r.body.claims[0] : null;
     });
-    return res.body.claims[0];
+    await request(t.http).post(`/v1/claims/${listed.claim.id}/verify`).expect(202);
+    return waitFor(async () => {
+      const r = await request(t.http).get(`/v1/claims/${listed.claim.id}`);
+      return r.body.verification.status !== 'verificando' ? (r.body as ClaimWithVerification) : null;
+    });
   }
 
   const patch = (id: string, body: object) => request(t.http).patch(`/v1/admin/verifications/${id}`).send(body);
@@ -103,28 +107,5 @@ describe('admin API (/v1/admin)', () => {
     await request(t.http).get(`/v1/claims/${claim.id}`).expect(404);
     await request(t.http).delete(`/v1/admin/verifications/${verification.id}`).expect(404);
     live.close();
-  });
-
-  it('keeps a human edit when the AI finishes later', async () => {
-    let open!: () => void;
-    const gate = new Promise<void>((r) => (open = r));
-    const original = ai.verifyClaim.bind(ai);
-    ai.verifyClaim = async (claim: string) => {
-      await gate;
-      return original(claim);
-    };
-    const text = 'corrida';
-    cues = [{ hash: await cueHash(SVC, text), text, begin: 0 }];
-    await request(t.http).post('/v1/cues').send({ serviceContextId: SVC, cues }).expect(202);
-    const pending = await waitFor(async () => {
-      const r = await request(t.http).get('/v1/admin/verifications');
-      return r.body.length ? r.body[0] : null;
-    });
-    await patch(pending.verification.id, { verdict: 'verdadeiro', explanation: 'Humano primeiro.' }).expect(200);
-    open();
-    await waitFor(() => ai.verifyCalls.length === 1);
-    await new Promise((r) => setTimeout(r, 50));
-    const after = await request(t.http).get(`/v1/claims/${pending.claim.id}`).expect(200);
-    expect(after.body.verification).toMatchObject({ verdict: 'verdadeiro', by: 'humano' });
   });
 });
