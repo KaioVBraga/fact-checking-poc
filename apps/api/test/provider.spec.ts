@@ -118,6 +118,7 @@ describe('fact-checking provider (/v1)', () => {
         return r.status === 200 && r.body.error ? r : null;
       });
       expect(failed.body.claims).toEqual([]);
+      expect(failed.body.error).toBe('Falha ao listar afirmações: sem credencial');
       ai.extractError = null;
       expect((await post(cues).expect(202)).body.status).toBe('processing');
       await waitFor(async () => (await claimsFor(cues)).body.claims?.length === 1);

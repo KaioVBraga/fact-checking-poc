@@ -21,8 +21,8 @@ export const MAX_CLAIMS_PER_WINDOW = 8;
 const now = () => new Date().toISOString();
 
 /** pt-BR message for an AI failure; the technical detail goes to the log. */
-function failureMessage(error: unknown): string {
-  return error instanceof Error && error.message ? `Falha na verificação: ${error.message}` : 'Falha na verificação';
+function failureMessage(error: unknown, what = 'Falha na verificação'): string {
+  return error instanceof Error && error.message ? `${what}: ${error.message}` : what;
 }
 
 /**
@@ -135,7 +135,7 @@ export class ProviderService implements OnModuleInit {
       texts = (await this.ai.extractClaims(window.text)).slice(0, MAX_CLAIMS_PER_WINDOW);
     } catch (error) {
       this.logger.error(`Extração falhou para ${window.windowKey}: ${String(error)}`);
-      this.saveWindow({ ...window, status: 'erro', error: failureMessage(error), updatedAt: now() });
+      this.saveWindow({ ...window, status: 'erro', error: failureMessage(error, 'Falha ao listar afirmações'), updatedAt: now() });
       return;
     }
 

@@ -1,8 +1,9 @@
 # Checagem ao Vivo — prova de conceito
 
 Checagem de fatos em tempo real na **segunda tela da TV 3.0** (ABNT NBR 25608). O telespectador assiste a
-uma transmissão; o aplicativo complementar acompanha as legendas e, com um toque em **“Verificar”**, recebe
-um veredito com fontes. Uma IA faz a primeira análise, e um checador humano confirma, corrige ou exclui.
+uma transmissão; o aplicativo complementar acompanha as legendas e, com **“Listar afirmações”**, mostra o que
+foi dito de checável no último minuto. O telespectador toca na afirmação que quer checar e recebe um veredito
+com fontes. Uma IA faz a primeira análise, e um checador humano confirma, corrige ou exclui.
 
 Trabalho da disciplina **DCC101 — Seminário em Computação V (UFJF)**, Seminário 3: prova de conceito do
 projeto apresentado no Seminário 2, sobre a arquitetura **híbrida** definida no Seminário 1.
@@ -16,12 +17,13 @@ projeto apresentado no Seminário 2, sobre a arquitetura **híbrida** definida n
 │                                               │        │    GET    /tv3/current-service                      │
 │  /app    aplicativo complementar ◄──legendas─ │ ◄─ws── │    GET    /tv3/current-service/stream/captions      │
 │          (TV app ou celular)                  │        │           → {handle, url: ws://…/tv3/stream/<h>}    │
-│          "Verificar" ──── cues + hashes ────► │ ─http─►│    DELETE /tv3/current-service/stream/<handle>      │
-│          cartões de veredito ◄── ao vivo ──── │ ◄─ws── │                                                    │
+│          "Listar" ─── segmentos de 30 s ────► │ ─http─►│    DELETE /tv3/current-service/stream/<handle>      │
+│          toque numa afirmação → verificar ──► │ ─http─►│                                                    │
 │                                               │        │  provedor de checagem (cache por hash de legenda)   │
 │  /admin  painel do checador (humano)          │ ─http─►│    GET  /v1/claims?cues=…   POST /v1/cues           │
-│          editar · confirmar · rejeitar ·      │        │    GET  /v1/claims/:id      WS   /v1/live           │
+│          editar · confirmar · rejeitar ·      │        │    GET  /v1/claims/:id  POST /v1/claims/:id/verify  │
 │          excluir                              │        │    GET/PATCH/DELETE /v1/admin/verifications[/:id]   │
+│                                               │        │    WS   /v1/live (mudanças ao vivo)                 │
 └───────────────────────────────────────────────┘        │                                                    │
                                                          │  IA: Claude Sonnet 5.5 (extração + verificação      │
                                                          │      com busca na web e fontes citadas)              │
@@ -37,16 +39,24 @@ projeto apresentado no Seminário 2, sobre a arquitetura **híbrida** definida n
    - `current-service` identifica o canal (`serviceContextId`);
    - `stream/captions` devolve um `handle` e o endereço do WebSocket das legendas;
    - ao sair, o aplicativo libera o `handle`.
-3. **Ao tocar em “Verificar”**, o aplicativo calcula o hash de cada uma das 3 últimas legendas:
-   `SHA-256(serviceContextId + "\n" + texto normalizado)`.
-   - Primeiro ele **consulta o cache** (`GET /v1/claims`).
-   - Se o trecho nunca foi checado, **envia as legendas** (`POST /v1/cues`). A API confere cada hash contra
-     o texto, o que impede o envenenamento do cache.
-4. **A IA roda uma única vez por trecho**, mesmo com muitos pedidos simultâneos (*single-flight*):
-   1. extrai as afirmações checáveis;
-   2. pesquisa cada uma na web, só em agências de checagem e fontes oficiais;
-   3. dá o veredito: `verdadeiro`, `falso`, `impreciso` ou `sem_evidencia`.
-5. **O veredito nasce “provisório”.** No `/admin`, um checador o edita, confirma, rejeita ou exclui. Cada
+3. **Ao tocar em “Listar afirmações”**, o aplicativo agrupa as legendas recebidas em **segmentos de 30 s**
+   do relógio do vídeo e envia o segmento atual e o anterior (o último minuto).
+   - **Todos veem os mesmos segmentos.** Quem assiste à mesma transmissão monta segmentos iguais, então o
+     cache é compartilhado.
+   - Cada legenda vai com seu hash: `SHA-256(serviceContextId + "\n" + texto normalizado)`.
+   - Primeiro o aplicativo **consulta o cache** (`GET /v1/claims`).
+   - Se o segmento nunca foi listado, **envia as legendas** (`POST /v1/cues`). A API confere cada hash
+     contra o texto, o que impede o envenenamento do cache.
+4. **A IA extrai as afirmações uma única vez por segmento**, mesmo com muitos pedidos simultâneos
+   (*single-flight*).
+   - São até 8 afirmações, cada uma com o trecho literal da fala. Inclui a premissa de perguntas retóricas.
+   - Elas ficam na tela como **“não verificadas”**, e cada uma é clicável.
+5. **Ao tocar numa afirmação**, o aplicativo pede a checagem (`POST /v1/claims/:id/verify`). A IA verifica
+   **só aquela**:
+   1. pesquisa na web, só em agências de checagem e fontes oficiais;
+   2. dá o veredito: `verdadeiro`, `falso`, `impreciso` ou `sem_evidencia`.
+   - **Cada afirmação é verificada uma vez para todos.** Quem toca depois recebe o resultado do cache.
+6. **O veredito nasce “provisório”.** No `/admin`, um checador o edita, confirma, rejeita ou exclui. Cada
    mudança chega aos aplicativos na hora, pelo `/v1/live`.
 
 ## O que é real e o que é simulado (limitações)
@@ -66,7 +76,7 @@ projeto apresentado no Seminário 2, sobre a arquitetura **híbrida** definida n
 - **API:** roda em um único processo; os dados ficam em memória e são salvos em `apps/api/data/store.json`.
 - **Cache:** só existe a correspondência exata de legendas. A frase dita com outras palavras não reaproveita
   o veredito; a correspondência semântica fica para trabalho futuro.
-- **Volume:** no máximo 3 afirmações por trecho, e 3 buscas por afirmação.
+- **Volume:** no máximo 8 afirmações por segmento de 30 s, e 3 buscas por afirmação verificada.
 - **Sem IA:** se a IA estiver indisponível (sem credencial, sem rede), a checagem aparece como **erro**,
   nunca com um veredito inventado.
 
@@ -101,7 +111,7 @@ npm run dev
 
 1. Abra o `/app` e toque em **Conectar à TV**.
 2. Dê play no `/tv`.
-3. Quando ouvir uma afirmação, toque em **Verificar** no `/app`.
+3. No `/app`, toque em **Listar afirmações** e depois na afirmação que quer checar.
 4. No `/admin`, edite, confirme ou exclua a checagem, e veja o `/app` mudar na hora.
 
 **Pelo celular:** com o computador e o celular na mesma rede, abra `http://<IP do computador>:3000/app`. O
@@ -133,7 +143,7 @@ npm run lint && npm run typecheck && npm test && npm run build
 | Pasta | Conteúdo |
 |---|---|
 | `apps/api/src/tv3` | Mock da TV 3.0 WebServices (`current-service`, `stream/captions`, liberação do handle) |
-| `apps/api/src/provider` | Provedor de checagem: cache por hash, *single-flight*, `/v1/claims`, `/v1/cues` |
+| `apps/api/src/provider` | Provedor de checagem: cache por hash, *single-flight*, `/v1/claims`, `/v1/cues`, `/v1/claims/:id/verify` |
 | `apps/api/src/admin` | Revisão humana |
 | `apps/api/src/ai` | Cliente do Claude (modelo, esforço, fontes permitidas, prompts) |
 | `apps/api/src/store` | Porta de armazenamento + implementação em arquivo JSON |
