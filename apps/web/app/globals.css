@@ -790,7 +790,7 @@ button.chip--selected:hover {
   white-space: nowrap;
 }
 .table__detail td {
-  padding: 0 var(--s-4) var(--s-5) calc(var(--s-4) + 36px + var(--s-2));
+  padding: 0 var(--s-4) var(--s-5);
   background: rgba(255, 255, 255, 0.015);
 }
 .table__detail-body {

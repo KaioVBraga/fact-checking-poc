@@ -236,7 +236,8 @@ function Row({
       </tr>
       {open && hasDetail && (
         <tr className="table__detail" id={detailId}>
-          <td colSpan={5}>
+          <td />
+          <td colSpan={4}>
             <div className="table__detail-body">
               <p className="small text-3">{statusDescription(v.status, v.by)}</p>
               {v.error && <p style={{ color: 'var(--v-false)' }}>{v.error}</p>}
