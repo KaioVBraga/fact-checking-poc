@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CircleAlert, Film, LoaderCircle, Radio, RotateCcw, Tv } from 'lucide-react';
 import type { CurrentService } from '@checagem/shared';
 import { ApiError, getCurrentService } from '@/lib/api';
 import { wsUrl } from '@/lib/api-url';
@@ -72,32 +73,20 @@ export default function TvPlayer() {
   };
 
   return (
-    <div className="tv">
-      <main className="page">
-        <div className="bar">
-          <h1>📺 {service?.serviceName ?? 'TV'}</h1>
-          <span className="spacer" />
-          <span className="small muted">
-            <span className={`dot ${linked ? 'on' : ''}`} aria-hidden />
-            {linked ? 'Receptor (simulado) conectado' : 'Receptor desconectado'}
-          </span>
-        </div>
+    <main className="watch">
+      {apiError && (
+        <p className="notice notice--error" role="alert" style={{ marginBottom: 'var(--s-4)' }}>
+          <CircleAlert size={18} aria-hidden />
+          {apiError}
+          <button className="btn btn--ghost" onClick={() => void loadService()}>
+            <RotateCcw size={16} aria-hidden />
+            Tentar de novo
+          </button>
+        </p>
+      )}
 
-        {apiError && (
-          <p className="notice error" role="alert">
-            {apiError}{' '}
-            <button onClick={() => void loadService()}>Tentar de novo</button>
-          </p>
-        )}
-
-        {media === 'missing' && (
-          <p className="notice" role="status">
-            Coloque o vídeo e as legendas em <code>apps/web/public/media/</code> (veja o LEIA-ME dessa pasta) e recarregue a
-            página.
-          </p>
-        )}
-
-        {media === 'ready' && (
+      <div className="player">
+        {media === 'ready' ? (
           <video
             ref={video}
             controls
@@ -111,13 +100,44 @@ export default function TvPlayer() {
             <source src={VIDEO} type="video/mp4" />
             <track kind="subtitles" src={SUBTITLES} srcLang="pt" label="Português" default />
           </video>
+        ) : (
+          <div className="player__empty" role="status">
+            {media === 'checking' ? (
+              <LoaderCircle className="spin" size={28} aria-label="Carregando" />
+            ) : (
+              <div className="stack" style={{ alignItems: 'center' }}>
+                <Film size={32} aria-hidden />
+                <p>
+                  Coloque o vídeo e as legendas em <code>apps/web/public/media/</code> (veja o LEIA-ME dessa pasta) e
+                  recarregue a página.
+                </p>
+              </div>
+            )}
+          </div>
         )}
+      </div>
 
-        <p className="small muted">
-          A posição do vídeo é enviada à API, que faz o papel do receptor TV 3.0 e entrega as legendas ao aplicativo
-          complementar.
-        </p>
-      </main>
-    </div>
+      <div className="watch__meta">
+        <span className="avatar">
+          <Tv size={20} aria-hidden />
+        </span>
+        <div>
+          <h1>{service?.serviceName ?? 'TV'}</h1>
+          <p className="small text-2">Transmissão TV 3.0 · simulada</p>
+        </div>
+        <span className="chip--live chip" aria-label="Ao vivo">AO VIVO</span>
+        <span className="spacer" />
+        <span className="chip" title="O receptor TV 3.0 é simulado pela API">
+          <Radio size={16} aria-hidden />
+          <span className={`dot ${linked ? 'dot--on' : ''}`} aria-hidden />
+          {linked ? 'Receptor conectado' : 'Receptor desconectado'}
+        </span>
+      </div>
+
+      <p className="watch__note">
+        A posição do vídeo é enviada à API, que faz o papel do receptor TV 3.0 e entrega as legendas ao aplicativo
+        complementar.
+      </p>
+    </main>
   );
 }
