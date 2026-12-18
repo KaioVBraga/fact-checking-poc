@@ -91,9 +91,14 @@ describe('fact-checking provider (/v1)', () => {
       expect(ai.extractCalls).toHaveLength(1);
     });
 
-    it('accepts a 30 s segment of up to 40 cues and rejects 41', async () => {
-      await post(await window(Array.from({ length: 40 }, (_, i) => `c${i}`))).expect(202);
-      await post(await window(Array.from({ length: 41 }, (_, i) => `d${i}`))).expect(400);
+    it('accepts a 30 s segment of up to 40 cues and rejects 41, on POST and on the cache lookup', async () => {
+      const forty = await window(Array.from({ length: 40 }, (_, i) => `c${i}`));
+      const fortyOne = await window(Array.from({ length: 41 }, (_, i) => `d${i}`));
+      await claimsFor(forty).expect(404);
+      await claimsFor(fortyOne).expect(400);
+      await post(forty).expect(202);
+      await post(fortyOne).expect(400);
+      await waitFor(async () => (await claimsFor(forty)).status === 200);
     });
 
     it('rejects a cue whose hash does not match its text (cache poisoning)', async () => {

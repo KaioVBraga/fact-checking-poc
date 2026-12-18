@@ -7,6 +7,9 @@ import { ProviderService } from './provider.service.js';
 
 const HASH = /^[0-9a-f]{64}$/;
 
+/** Cues per caption window: a 30 s segment of fast speech, on POST and on the cache lookup alike. */
+const MAX_CUES_PER_WINDOW = 40;
+
 const CuesBody = z.object({
   serviceContextId: z.string().min(1).max(200),
   cues: z
@@ -18,7 +21,7 @@ const CuesBody = z.object({
       }),
     )
     .min(1)
-    .max(40),
+    .max(MAX_CUES_PER_WINDOW),
 });
 
 /** The fact-checking provider's public API (hybrid architecture, Seminário 1). */
@@ -30,8 +33,8 @@ export class ProviderController {
   @Get('claims')
   claims(@Query('cues') cues?: string): ClaimsResponse {
     const hashes = (cues ?? '').split(',').filter(Boolean);
-    if (hashes.length === 0 || hashes.length > 10 || !hashes.every((h) => HASH.test(h))) {
-      throw new BadRequestException('Parâmetro "cues" inválido: de 1 a 10 hashes SHA-256 separados por vírgula');
+    if (hashes.length === 0 || hashes.length > MAX_CUES_PER_WINDOW || !hashes.every((h) => HASH.test(h))) {
+      throw new BadRequestException(`Parâmetro "cues" inválido: de 1 a ${MAX_CUES_PER_WINDOW} hashes SHA-256 separados por vírgula`);
     }
     const result = this.provider.lookup(hashes);
     if (!result) throw new NotFoundException('Trecho ainda não verificado');
