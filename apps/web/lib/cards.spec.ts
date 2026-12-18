@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Claim, LiveMessage, Verification } from '@checagem/shared';
-import { cardsReducer, initialCards, statusLabel, verdictLabel, type CardsState } from './cards';
+import { cardsReducer, initialCards, statusDescription, statusLabel, verdictLabel, type CardsState } from './cards';
 
 const claim = (id: string, over: Partial<Claim> = {}): Claim => ({
   id,
@@ -103,20 +103,32 @@ describe('cardsReducer', () => {
 });
 
 describe('labels', () => {
-  it('never relies on colour alone: every verdict has text and an icon', () => {
-    expect(verdictLabel('verdadeiro')).toEqual({ text: 'Verdadeiro', icon: '✓' });
-    expect(verdictLabel('falso')).toEqual({ text: 'Falso', icon: '✗' });
-    expect(verdictLabel('impreciso')).toEqual({ text: 'Impreciso', icon: '≈' });
-    expect(verdictLabel('sem_evidencia')).toEqual({ text: 'Sem evidência', icon: '?' });
-    expect(verdictLabel(null)).toEqual({ text: 'Sem veredito', icon: '…' });
+  it('never relies on colour alone: every verdict has text and a Lucide icon name', () => {
+    expect(verdictLabel('verdadeiro')).toEqual({ text: 'Verdadeiro', icon: 'CircleCheck' });
+    expect(verdictLabel('falso')).toEqual({ text: 'Falso', icon: 'CircleX' });
+    expect(verdictLabel('impreciso')).toEqual({ text: 'Impreciso', icon: 'CircleAlert' });
+    expect(verdictLabel('sem_evidencia')).toEqual({ text: 'Sem evidência', icon: 'CircleHelp' });
+    expect(verdictLabel(null)).toEqual({ text: 'Sem veredito', icon: 'CircleDashed' });
   });
 
-  it('describes the state and who stands behind it', () => {
-    expect(statusLabel('nao_verificada', null)).toBe('Toque para verificar');
+  it('gives short status labels that fit a chip', () => {
+    expect(statusLabel('nao_verificada', null)).toBe('Não verificada');
     expect(statusLabel('verificando', null)).toBe('Verificando…');
-    expect(statusLabel('provisorio', 'ia')).toBe('Provisório — análise da IA, ainda não revisada');
-    expect(statusLabel('provisorio', 'humano')).toBe('Provisório — editado por um checador');
-    expect(statusLabel('confirmado', 'humano')).toBe('Confirmado por um checador');
-    expect(statusLabel('erro', null)).toBe('Erro — toque para tentar de novo');
+    expect(statusLabel('provisorio', 'ia')).toBe('Provisório · IA');
+    expect(statusLabel('provisorio', 'humano')).toBe('Provisório · editado');
+    expect(statusLabel('confirmado', 'humano')).toBe('Confirmado');
+    expect(statusLabel('rejeitado', 'humano')).toBe('Rejeitado');
+    expect(statusLabel('erro', null)).toBe('Erro');
+    for (const s of ['nao_verificada', 'verificando', 'provisorio', 'confirmado', 'rejeitado', 'erro'] as const) {
+      expect(statusLabel(s, 'ia').length).toBeLessThanOrEqual(20);
+    }
+  });
+
+  it('keeps the full sentence for tooltips and details', () => {
+    expect(statusDescription('provisorio', 'ia')).toBe('Provisório — análise da IA, ainda não revisada');
+    expect(statusDescription('provisorio', 'humano')).toBe('Provisório — editado por um checador');
+    expect(statusDescription('confirmado', 'humano')).toBe('Confirmado por um checador');
+    expect(statusDescription('nao_verificada', null)).toBe('Afirmação listada, ainda não verificada');
+    expect(statusDescription('erro', null)).toBe('A verificação falhou; tente de novo');
   });
 });

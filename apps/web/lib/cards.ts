@@ -116,24 +116,46 @@ export function cardsReducer(state: CardsState, action: CardsAction): CardsState
   }
 }
 
-const VERDICT_LABELS: Record<Verdict, { text: string; icon: string }> = {
-  verdadeiro: { text: 'Verdadeiro', icon: '✓' },
-  falso: { text: 'Falso', icon: '✗' },
-  impreciso: { text: 'Impreciso', icon: '≈' },
-  sem_evidencia: { text: 'Sem evidência', icon: '?' },
+/** Lucide icon names; the UI maps them to components (components/ui/icons.tsx). */
+export type IconName = 'CircleCheck' | 'CircleX' | 'CircleAlert' | 'CircleHelp' | 'CircleDashed';
+
+const VERDICT_LABELS: Record<Verdict, { text: string; icon: IconName }> = {
+  verdadeiro: { text: 'Verdadeiro', icon: 'CircleCheck' },
+  falso: { text: 'Falso', icon: 'CircleX' },
+  impreciso: { text: 'Impreciso', icon: 'CircleAlert' },
+  sem_evidencia: { text: 'Sem evidência', icon: 'CircleHelp' },
 };
 
 /** Text plus icon, so a verdict never depends on colour alone. */
-export function verdictLabel(verdict: Verdict | null): { text: string; icon: string } {
-  return verdict ? VERDICT_LABELS[verdict] : { text: 'Sem veredito', icon: '…' };
+export function verdictLabel(verdict: Verdict | null): { text: string; icon: IconName } {
+  return verdict ? VERDICT_LABELS[verdict] : { text: 'Sem veredito', icon: 'CircleDashed' };
 }
 
+/** Short label that fits a chip. The full sentence is statusDescription(). */
 export function statusLabel(status: VerificationStatus, by: Verification['by']): string {
   switch (status) {
     case 'nao_verificada':
-      return 'Toque para verificar';
+      return 'Não verificada';
     case 'verificando':
       return 'Verificando…';
+    case 'provisorio':
+      return by === 'humano' ? 'Provisório · editado' : 'Provisório · IA';
+    case 'confirmado':
+      return 'Confirmado';
+    case 'rejeitado':
+      return 'Rejeitado';
+    case 'erro':
+      return 'Erro';
+  }
+}
+
+/** The full sentence behind a status, for tooltips and details. */
+export function statusDescription(status: VerificationStatus, by: Verification['by']): string {
+  switch (status) {
+    case 'nao_verificada':
+      return 'Afirmação listada, ainda não verificada';
+    case 'verificando':
+      return 'A IA está pesquisando as fontes';
     case 'provisorio':
       return by === 'humano' ? 'Provisório — editado por um checador' : 'Provisório — análise da IA, ainda não revisada';
     case 'confirmado':
@@ -141,6 +163,6 @@ export function statusLabel(status: VerificationStatus, by: Verification['by']):
     case 'rejeitado':
       return 'Rejeitado por um checador';
     case 'erro':
-      return 'Erro — toque para tentar de novo';
+      return 'A verificação falhou; tente de novo';
   }
 }
