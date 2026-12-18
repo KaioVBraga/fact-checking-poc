@@ -1,10 +1,11 @@
-import type {
-  ClaimWithVerification,
-  LiveMessage,
-  Verdict,
-  Verification,
-  VerificationStatus,
-  WindowStatus,
+import {
+  normalizeCueText,
+  type ClaimWithVerification,
+  type LiveMessage,
+  type Verdict,
+  type Verification,
+  type VerificationStatus,
+  type WindowStatus,
 } from '@checagem/shared';
 
 export interface WindowState {
@@ -13,7 +14,7 @@ export interface WindowState {
   claimCount: number;
 }
 
-/** The companion's verdict cards, newest first, and the caption windows it asked about. */
+/** The companion's listed claims (newest segment first) and the caption windows it asked about. */
 export interface CardsState {
   cards: Record<string, ClaimWithVerification>;
   order: string[];
@@ -26,20 +27,54 @@ export type CardsAction =
   | LiveMessage
   | { type: 'window.requested'; windowKey: string }
   | { type: 'window.failed'; windowKey: string; error: string }
-  | { type: 'claims.loaded'; windowKey: string; items: ClaimWithVerification[]; status?: WindowStatus; error?: string | null };
+  | { type: 'claims.loaded'; windowKey: string; items: ClaimWithVerification[]; status?: WindowStatus; error?: string | null }
+  | { type: 'claim.verifying'; claimId: string };
 
-function upsert(state: CardsState, item: ClaimWithVerification): CardsState {
-  const id = item.claim.id;
-  if (item.verification.status === 'rejeitado') return remove(state, id);
-  const order = state.order.includes(id) ? state.order : [id, ...state.order];
-  return { ...state, cards: { ...state.cards, [id]: item }, order };
+/** How far along a check is; a duplicate keeps the most advanced copy. */
+const PROGRESS: Record<VerificationStatus, number> = {
+  nao_verificada: 0,
+  erro: 1,
+  verificando: 2,
+  provisorio: 3,
+  confirmado: 4,
+  rejeitado: -1,
+};
+
+/** Claim text compared for duplicates: case, spacing and final punctuation do not matter. */
+function claimKey(text: string): string {
+  return normalizeCueText(text).replace(/[.!?;:…]+$/u, '').trim();
+}
+
+function sortedOrder(cards: Record<string, ClaimWithVerification>): string[] {
+  return Object.values(cards)
+    .sort(
+      (a, b) =>
+        b.claim.segmentStart - a.claim.segmentStart ||
+        a.claim.createdAt.localeCompare(b.claim.createdAt) ||
+        a.claim.id.localeCompare(b.claim.id),
+    )
+    .map((c) => c.claim.id);
 }
 
 function remove(state: CardsState, claimId: string): CardsState {
   if (!state.cards[claimId]) return state;
   const cards = { ...state.cards };
   delete cards[claimId];
-  return { ...state, cards, order: state.order.filter((id) => id !== claimId) };
+  return { ...state, cards, order: sortedOrder(cards) };
+}
+
+function upsert(state: CardsState, item: ClaimWithVerification): CardsState {
+  const id = item.claim.id;
+  if (item.verification.status === 'rejeitado') return remove(state, id);
+  // The same claim can be listed again from an overlapping segment: show it once.
+  const key = claimKey(item.claim.text);
+  const twin = Object.values(state.cards).find((c) => c.claim.id !== id && claimKey(c.claim.text) === key);
+  if (twin) {
+    if (PROGRESS[twin.verification.status] >= PROGRESS[item.verification.status]) return state;
+    state = remove(state, twin.claim.id);
+  }
+  const cards = { ...state.cards, [id]: item };
+  return { ...state, cards, order: sortedOrder(cards) };
 }
 
 function track(state: CardsState, windowKey: string, window: WindowState): CardsState {
@@ -58,12 +93,17 @@ export function cardsReducer(state: CardsState, action: CardsAction): CardsState
         error: action.error ?? null,
         claimCount: action.items.length,
       });
-      // Claims served from cache may come from overlapping windows: follow those too.
-      for (const item of [...action.items].reverse()) {
+      for (const item of action.items) {
+        // Claims served from cache may come from overlapping windows: follow those too.
         if (!next.windows[item.claim.windowKey]) next = track(next, item.claim.windowKey, { status: 'done', error: null, claimCount: 0 });
         next = upsert(next, item);
       }
       return next;
+    }
+    case 'claim.verifying': {
+      const card = state.cards[action.claimId];
+      if (!card) return state;
+      return upsert(state, { ...card, verification: { ...card.verification, status: 'verificando', error: null } });
     }
     case 'window.updated':
       if (!state.windows[action.windowKey]) return state;
@@ -91,7 +131,7 @@ export function verdictLabel(verdict: Verdict | null): { text: string; icon: str
 export function statusLabel(status: VerificationStatus, by: Verification['by']): string {
   switch (status) {
     case 'nao_verificada':
-      return 'Não verificada — toque para verificar';
+      return 'Toque para verificar';
     case 'verificando':
       return 'Verificando…';
     case 'provisorio':
@@ -101,6 +141,6 @@ export function statusLabel(status: VerificationStatus, by: Verification['by']):
     case 'rejeitado':
       return 'Rejeitado por um checador';
     case 'erro':
-      return 'Erro ao verificar';
+      return 'Erro — toque para tentar de novo';
   }
 }

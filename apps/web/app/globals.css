@@ -79,3 +79,19 @@ th { font-size: 0.85rem; color: var(--muted); font-weight: 600; }
 @media (min-width: 900px) {
   .two { display: grid; grid-template-columns: 1fr 1.2fr; gap: 1rem; align-items: start; }
 }
+
+/* Listed claims */
+.segment-title { font-size: 0.85rem; color: var(--muted); margin: 0.5rem 0 0.25rem; font-weight: 600; }
+.claims { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.claim { border: 1px solid var(--border); border-left-width: 6px; border-radius: var(--radius); background: var(--surface); padding: 0.6rem 0.8rem; }
+.claim.nao_verificada, .claim.verificando, .claim.none, .claim.sem_evidencia { border-left-color: var(--neutral); }
+.claim.erro { border-left-color: var(--bad); }
+.claim.verdadeiro { border-left-color: var(--ok); }
+.claim.falso { border-left-color: var(--bad); }
+.claim.impreciso { border-left-color: var(--warn); }
+.claim-button, .claim-body { display: flex; flex-direction: column; gap: 0.25rem; width: 100%; text-align: left; border: 0; padding: 0; background: none; font: inherit; color: inherit; }
+.claim-button { cursor: pointer; }
+.claim-button:hover .claim-text { text-decoration: underline; }
+.claim-text { font-weight: 600; }
+.claim-quote { font-size: 0.85rem; color: var(--muted); font-style: italic; }
+.claim-state { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }

@@ -66,6 +66,10 @@ export async function lookupClaims(hashes: string[]): Promise<ClaimsResponse | n
 export const submitCues = (serviceContextId: string, cues: CueRef[]) =>
   call<CuesAccepted>('/v1/cues', { method: 'POST', body: JSON.stringify({ serviceContextId, cues }) });
 
+/** Asks the provider to verify one listed claim (it is verified once for every viewer). */
+export const verifyClaim = (id: string) =>
+  call<{ status: VerificationStatus }>(`/v1/claims/${encodeURIComponent(id)}/verify`, { method: 'POST' });
+
 // --- Admin -------------------------------------------------------------------
 export const listVerifications = (status?: VerificationStatus) =>
   call<ClaimWithVerification[]>(`/v1/admin/verifications${status ? `?status=${status}` : ''}`);

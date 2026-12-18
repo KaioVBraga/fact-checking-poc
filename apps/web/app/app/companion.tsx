@@ -1,10 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import { extractTextFromImsc1, type CaptionMessage, type CurrentService } from '@checagem/shared';
-import VerdictCard from '@/components/verdict-card';
-import { ApiError, getCurrentService, lookupClaims, openCaptionStream, releaseStream, submitCues } from '@/lib/api';
-import { buildWindow, windowKeyOf, type FeedCue } from '@/lib/caption-window';
+import { extractTextFromImsc1, formatSegment, type CaptionMessage, type CurrentService } from '@checagem/shared';
+import ClaimItem from '@/components/claim-item';
+import { ApiError, getCurrentService, lookupClaims, openCaptionStream, releaseStream, submitCues, verifyClaim } from '@/lib/api';
+import { buildSegments, windowKeyOf, type FeedCue } from '@/lib/caption-window';
 import { cardsReducer, initialCards } from '@/lib/cards';
 import { useLive } from '@/lib/use-live';
 
@@ -14,16 +14,19 @@ type Phase = 'idle' | 'connecting' | 'connected' | 'lost';
 
 /**
  * The companion app (a TV app or a phone app): pairs with the TV through the mock
- * TV 3.0 API, follows the live captions, and asks the provider to check them.
+ * TV 3.0 API and follows the live captions. "Listar afirmações" lists the claims of
+ * the last minute; the user taps the one to verify.
  */
 export default function Companion() {
   const [phase, setPhase] = useState<Phase>('idle');
   const [service, setService] = useState<CurrentService | null>(null);
   const [feed, setFeed] = useState<FeedCue[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [latest, setLatest] = useState<string | null>(null);
+  const [listing, setListing] = useState<string[]>([]);
   const [state, dispatch] = useReducer(cardsReducer, initialCards);
   const stream = useRef<{ handle: string; socket: WebSocket } | null>(null);
+  /** Every cue received since pairing: listing needs whole 30 s segments, not just the feed. */
+  const received = useRef(new Map<string, FeedCue>());
   const liveConnected = useLive(dispatch);
 
   const disconnect = useCallback(async (keepalive = false) => {
@@ -56,6 +59,7 @@ export default function Companion() {
         const message = JSON.parse(String(event.data)) as CaptionMessage;
         if (message.type !== 'cue') return;
         const cue = { cueId: message.cueId, begin: message.begin, text: extractTextFromImsc1(message.imsc1) };
+        received.current.set(cue.cueId, cue);
         setFeed((previous) => [...previous.filter((c) => c.cueId !== cue.cueId), cue].slice(-FEED_SIZE));
       };
       socket.onopen = () => setPhase('connected');
@@ -72,31 +76,58 @@ export default function Companion() {
     }
   };
 
-  const verify = async () => {
-    if (!service || feed.length === 0) return;
+  /** Lists the claims of the current and previous 30 s segments (cached for every viewer). */
+  const listClaims = async () => {
+    if (!service) return;
     setError(null);
-    const cues = await buildWindow(service.serviceContextId, feed);
-    const windowKey = windowKeyOf(cues);
-    setLatest(windowKey);
-    dispatch({ type: 'window.requested', windowKey });
+    const segments = await buildSegments(service.serviceContextId, [...received.current.values()]);
+    setListing(segments.map((s) => windowKeyOf(s.cues)));
+    await Promise.all(
+      segments.map(async ({ cues }) => {
+        const windowKey = windowKeyOf(cues);
+        dispatch({ type: 'window.requested', windowKey });
+        try {
+          const hashes = cues.map((c) => c.hash);
+          const cached = await lookupClaims(hashes);
+          if (cached && !cached.error) {
+            dispatch({ type: 'claims.loaded', windowKey, items: cached.claims, status: cached.pending ? 'processing' : 'done' });
+            return;
+          }
+          const accepted = await submitCues(service.serviceContextId, cues);
+          if (accepted.status === 'done') {
+            const fresh = await lookupClaims(hashes);
+            dispatch({ type: 'claims.loaded', windowKey, items: fresh?.claims ?? [] });
+          }
+          // Otherwise the claims arrive on /v1/live as the extraction finishes.
+        } catch (e) {
+          dispatch({ type: 'window.failed', windowKey, error: e instanceof ApiError ? e.message : 'Erro ao listar' });
+        }
+      }),
+    );
+  };
+
+  const verify = async (claimId: string) => {
+    setError(null);
+    dispatch({ type: 'claim.verifying', claimId });
     try {
-      const cached = await lookupClaims(cues.map((c) => c.hash));
-      if (cached && !cached.error) {
-        dispatch({ type: 'claims.loaded', windowKey, items: cached.claims, status: cached.pending ? 'processing' : 'done' });
-        return;
-      }
-      const accepted = await submitCues(service.serviceContextId, cues);
-      if (accepted.status === 'done') {
-        const fresh = await lookupClaims(cues.map((c) => c.hash));
-        dispatch({ type: 'claims.loaded', windowKey, items: fresh?.claims ?? [] });
-      }
+      await verifyClaim(claimId);
+      // The verdict arrives on /v1/live.
     } catch (e) {
-      dispatch({ type: 'window.failed', windowKey, error: e instanceof ApiError ? e.message : 'Erro ao verificar' });
+      setError(e instanceof ApiError ? e.message : 'Erro ao verificar');
     }
   };
 
-  const current = latest ? state.windows[latest] : undefined;
+  const windows = listing.map((key) => state.windows[key]).filter(Boolean);
+  const listingBusy = windows.some((w) => w.status === 'processing');
+  const listingError = windows.find((w) => w.status === 'erro');
+  const listingEmpty = windows.length > 0 && windows.every((w) => w.status === 'done' && w.claimCount === 0);
   const cards = state.order.map((id) => state.cards[id]);
+  const groups: { segmentStart: number; items: typeof cards }[] = [];
+  for (const item of cards) {
+    const last = groups.at(-1);
+    if (last && last.segmentStart === item.claim.segmentStart) last.items.push(item);
+    else groups.push({ segmentStart: item.claim.segmentStart, items: [item] });
+  }
 
   return (
     <main className="page">
@@ -143,38 +174,44 @@ export default function Companion() {
               <li key={cue.cueId}>{cue.text}</li>
             ))}
           </ol>
-          <button className="primary big" onClick={() => void verify()} disabled={!service || feed.length === 0}>
-            🔎 Verificar o que acabou de ser dito
+          <button className="primary big" onClick={() => void listClaims()} disabled={!service || feed.length === 0 || listingBusy}>
+            📋 Listar afirmações
           </button>
+          <p className="small muted">Lista as afirmações checáveis do último minuto. Toque em uma para verificá-la.</p>
         </section>
 
-        <section className="stack" aria-labelledby="checagens">
-          <h2 id="checagens">Checagens</h2>
-          {current?.status === 'processing' && (
+        <section className="stack" aria-labelledby="afirmacoes">
+          <h2 id="afirmacoes">Afirmações</h2>
+          {listingBusy && (
             <p className="notice" role="status">
-              Verificando o trecho…
+              Listando afirmações…
             </p>
           )}
-          {current?.status === 'erro' && (
+          {listingError && (
             <p className="notice error" role="alert">
-              Erro ao verificar{current.error ? `: ${current.error}` : ''}.{' '}
-              <button onClick={() => void verify()}>Tentar de novo</button>
+              Erro ao listar{listingError.error ? `: ${listingError.error}` : ''}.{' '}
+              <button onClick={() => void listClaims()}>Tentar de novo</button>
             </p>
           )}
-          {current?.status === 'done' && cards.filter((c) => c.claim.windowKey === latest).length === 0 && current.claimCount === 0 && (
+          {listingEmpty && (
             <p className="notice" role="status">
               Nenhuma afirmação checável neste trecho.
             </p>
           )}
-          {cards.length === 0 && !current && <p className="muted">Toque em “Verificar” quando ouvir uma afirmação.</p>}
-          <div className="cards">
-            {cards.map((item) => (
-              <VerdictCard key={item.claim.id} item={item} />
-            ))}
-          </div>
-          <p className="small muted">
-            Vereditos da IA ficam como “provisório” até um checador humano confirmar.
-          </p>
+          {cards.length === 0 && listing.length === 0 && (
+            <p className="muted">Toque em “Listar afirmações” para ver o que foi dito de checável.</p>
+          )}
+          {groups.map((group) => (
+            <div key={group.segmentStart}>
+              <h3 className="segment-title">{formatSegment(group.segmentStart)}</h3>
+              <ul className="claims">
+                {group.items.map((item) => (
+                  <ClaimItem key={item.claim.id} item={item} onVerify={(id) => void verify(id)} />
+                ))}
+              </ul>
+            </div>
+          ))}
+          <p className="small muted">Vereditos da IA ficam como “provisório” até um checador humano confirmar.</p>
         </section>
       </div>
     </main>
