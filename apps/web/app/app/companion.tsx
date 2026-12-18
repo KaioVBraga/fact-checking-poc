@@ -8,6 +8,7 @@ import IconButton from '@/components/ui/icon-button';
 import { ApiError, getCurrentService, lookupClaims, openCaptionStream, releaseStream, submitCues, verifyClaim } from '@/lib/api';
 import { buildSegments, windowKeyOf, type FeedCue } from '@/lib/caption-window';
 import { cardsReducer, initialCards } from '@/lib/cards';
+import { COMPANION_TABS, countNew, type CompanionTab } from '@/lib/tabs';
 import { useLive } from '@/lib/use-live';
 
 /** Lines kept in the lyrics view. */
@@ -35,6 +36,9 @@ export default function Companion() {
   const liveConnected = useLive(dispatch);
   const lyrics = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
+  const [tab, setTab] = useState<CompanionTab>('legendas');
+  /** Claim IDs the user has seen on the "Afirmações" tab. */
+  const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
 
   // Spotify-style lyrics: follow the newest line unless the user scrolled up to read.
   useEffect(() => {
@@ -147,15 +151,49 @@ export default function Companion() {
     else groups.push({ segmentStart: item.claim.segmentStart, items: [item] });
   }
 
+  const claimIds = state.order;
+  const newCount = tab === 'afirmacoes' ? 0 : countNew(claimIds, seen);
+
+  /** Switching tabs marks the listed claims as seen (when leaving or entering "Afirmações"). */
+  const selectTab = (next: CompanionTab) => {
+    if (next === tab) return;
+    if (next === 'afirmacoes' || tab === 'afirmacoes') setSeen(new Set(claimIds));
+    setTab(next);
+  };
+
+  const onTabKey = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    const i = COMPANION_TABS.findIndex((t) => t.id === tab);
+    const next = COMPANION_TABS[(i + (event.key === 'ArrowRight' ? 1 : COMPANION_TABS.length - 1)) % COMPANION_TABS.length].id;
+    selectTab(next);
+    document.getElementById(`tab-${next}`)?.focus();
+  };
+
   return (
-    <>
+    <div className="companion-shell">
       <header className="topbar">
         <span className="brand">
           <span className="brand__mark">
             <ScanSearch size={18} aria-hidden />
           </span>
-          Checagem ao Vivo
+          <span className="sr-only">Checagem ao Vivo</span>
         </span>
+        {phase === 'connected' && service ? (
+          <>
+            <span className="chip chip--truncate" title={`Pareado com ${service.serviceName} (pareamento simulado)`}>
+              <Link2 size={14} aria-hidden />
+              <span>{service.serviceName}</span>
+            </span>
+            <IconButton label="Desconectar da TV" onClick={() => void disconnect().then(() => setPhase('idle'))}>
+              <Unplug size={18} />
+            </IconButton>
+          </>
+        ) : (
+          <button className="btn btn--ghost" onClick={() => void connect()} disabled={phase === 'connecting'}>
+            {phase === 'connecting' ? <LoaderCircle size={16} className="spin" aria-hidden /> : <Plug size={16} aria-hidden />}
+            {phase === 'connecting' ? 'Conectando…' : 'Conectar à TV'}
+          </button>
+        )}
         <span className="spacer" />
         <span className="chip" title={liveConnected ? 'Recebendo checagens ao vivo' : 'Sem conexão com o servidor de checagem'}>
           <span className={`dot ${liveConnected ? 'dot--on' : ''}`} aria-hidden />
@@ -163,45 +201,48 @@ export default function Companion() {
         </span>
       </header>
 
-      <main className="companion">
-        <section className="companion__lyrics" aria-labelledby="legendas">
-          <div className="section-title">
-            <h2 id="legendas">Legendas</h2>
-            <span className="spacer" />
-            {phase === 'connected' && service ? (
-              <>
-                <span className="chip" title="Pareamento simulado">
-                  <Link2 size={14} aria-hidden />
-                  {service.serviceName}
-                </span>
-                <IconButton label="Desconectar da TV" onClick={() => void disconnect().then(() => setPhase('idle'))}>
-                  <Unplug size={18} />
-                </IconButton>
-              </>
-            ) : (
-              <button className="btn btn--ghost" onClick={() => void connect()} disabled={phase === 'connecting'}>
-                {phase === 'connecting' ? <LoaderCircle size={16} className="spin" aria-hidden /> : <Plug size={16} aria-hidden />}
-                {phase === 'connecting' ? 'Conectando…' : 'Conectar à TV'}
-              </button>
+      <div className="tabs" role="tablist" aria-label="Checagem ao Vivo" onKeyDown={onTabKey}>
+        {COMPANION_TABS.map((t) => (
+          <button
+            key={t.id}
+            id={`tab-${t.id}`}
+            type="button"
+            role="tab"
+            className="tab"
+            aria-selected={tab === t.id}
+            aria-controls={`panel-${t.id}`}
+            tabIndex={tab === t.id ? 0 : -1}
+            onClick={() => selectTab(t.id)}
+          >
+            {t.label}
+            {t.id === 'afirmacoes' && cards.length > 0 && <span className="tab__count">{cards.length}</span>}
+            {t.id === 'afirmacoes' && newCount > 0 && (
+              <span className="tab__new" aria-label={`${newCount} novas`}>
+                +{newCount}
+              </span>
             )}
-          </div>
+          </button>
+        ))}
+      </div>
 
-          {error && (
-            <p className="notice notice--error" role="alert" style={{ marginBottom: 'var(--s-4)' }}>
-              <CircleAlert size={18} aria-hidden />
-              {error}
-            </p>
-          )}
-          {phase === 'lost' && (
-            <p className="notice notice--error" role="alert" style={{ marginBottom: 'var(--s-4)' }}>
-              <Unplug size={18} aria-hidden />
-              TV desconectada.
-              <button className="btn btn--ghost" onClick={() => void connect()}>
-                Reconectar
-              </button>
-            </p>
-          )}
+      <main className="companion">
+        {error && (
+          <p className="notice notice--error" role="alert" style={{ marginBottom: 'var(--s-4)' }}>
+            <CircleAlert size={18} aria-hidden />
+            {error}
+          </p>
+        )}
+        {phase === 'lost' && (
+          <p className="notice notice--error" role="alert" style={{ marginBottom: 'var(--s-4)' }}>
+            <Unplug size={18} aria-hidden />
+            TV desconectada.
+            <button className="btn btn--ghost" onClick={() => void connect()}>
+              Reconectar
+            </button>
+          </p>
+        )}
 
+        <section id="panel-legendas" role="tabpanel" aria-labelledby="tab-legendas" hidden={tab !== 'legendas'}>
           <div className="lyrics" ref={lyrics} onScroll={onLyricsScroll} aria-live="polite">
             {feed.length === 0 ? (
               <p className="lyrics__empty">
@@ -217,28 +258,15 @@ export default function Companion() {
           </div>
           {!following && feed.length > 0 && (
             <div style={{ position: 'relative' }}>
-              <button className="btn back-live" style={{ bottom: 'var(--s-3)' }} onClick={() => setFollowing(true)}>
+              <button className="btn back-live" onClick={() => setFollowing(true)}>
                 <ArrowDown size={16} aria-hidden />
                 Voltar ao vivo
               </button>
             </div>
           )}
-
-          <div className="actionbar">
-            <button className="btn btn--primary btn--large" onClick={() => void listClaims()} disabled={!service || feed.length === 0 || listingBusy}>
-              {listingBusy ? <LoaderCircle size={20} className="spin" aria-hidden /> : <ListChecks size={20} aria-hidden />}
-              {listingBusy ? 'Listando afirmações…' : 'Listar afirmações'}
-            </button>
-            <p className="hint small text-3">Lista as afirmações checáveis do último minuto. Toque em uma para verificá-la.</p>
-          </div>
         </section>
 
-        <section aria-labelledby="afirmacoes">
-          <div className="section-title">
-            <h2 id="afirmacoes">Afirmações</h2>
-            {cards.length > 0 && <span className="chip tabular">{cards.length}</span>}
-          </div>
-
+        <section id="panel-afirmacoes" role="tabpanel" aria-labelledby="tab-afirmacoes" hidden={tab !== 'afirmacoes'}>
           <div className="stack">
             {listingError && (
               <p className="notice notice--error" role="alert">
@@ -259,10 +287,9 @@ export default function Companion() {
             {cards.length === 0 && listing.length === 0 && (
               <div className="empty">
                 <ListChecks size={28} aria-hidden />
-                <p style={{ marginTop: 'var(--s-3)' }}>Toque em “Listar afirmações” para ver o que foi dito de checável.</p>
+                <p style={{ marginTop: 'var(--s-3)' }}>Toque em “Listar afirmações” para ver o que foi dito de checável no último minuto.</p>
               </div>
             )}
-
             <div>
               {groups.map((group) => (
                 <div key={group.segmentStart} className="chapter">
@@ -277,11 +304,17 @@ export default function Companion() {
                 </div>
               ))}
             </div>
-
-            <p className="small text-3">Vereditos da IA ficam como provisórios até um checador humano confirmar.</p>
+            {cards.length > 0 && <p className="small text-3">Vereditos da IA ficam como provisórios até um checador humano confirmar.</p>}
           </div>
         </section>
       </main>
-    </>
+
+      <div className="actionbar">
+        <button className="btn btn--primary btn--large" onClick={() => void listClaims()} disabled={!service || feed.length === 0 || listingBusy}>
+          {listingBusy ? <LoaderCircle size={20} className="spin" aria-hidden /> : <ListChecks size={20} aria-hidden />}
+          {listingBusy ? 'Listando afirmações…' : 'Listar afirmações'}
+        </button>
+      </div>
+    </div>
   );
 }
