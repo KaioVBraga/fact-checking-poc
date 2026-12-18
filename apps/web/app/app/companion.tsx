@@ -1,14 +1,19 @@
 'use client';
 
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { ArrowDown, CircleAlert, Link2, ListChecks, LoaderCircle, Plug, RotateCcw, ScanSearch, Unplug } from 'lucide-react';
 import { extractTextFromImsc1, formatSegment, type CaptionMessage, type CurrentService } from '@checagem/shared';
 import ClaimItem from '@/components/claim-item';
+import IconButton from '@/components/ui/icon-button';
 import { ApiError, getCurrentService, lookupClaims, openCaptionStream, releaseStream, submitCues, verifyClaim } from '@/lib/api';
 import { buildSegments, windowKeyOf, type FeedCue } from '@/lib/caption-window';
 import { cardsReducer, initialCards } from '@/lib/cards';
 import { useLive } from '@/lib/use-live';
 
-const FEED_SIZE = 8;
+/** Lines kept in the lyrics view. */
+const FEED_SIZE = 60;
+/** Distance from the bottom (px) under which the lyrics keep following the newest line. */
+const FOLLOW_THRESHOLD = 80;
 
 type Phase = 'idle' | 'connecting' | 'connected' | 'lost';
 
@@ -28,6 +33,19 @@ export default function Companion() {
   /** Every cue received since pairing: listing needs whole 30 s segments, not just the feed. */
   const received = useRef(new Map<string, FeedCue>());
   const liveConnected = useLive(dispatch);
+  const lyrics = useRef<HTMLDivElement>(null);
+  const [following, setFollowing] = useState(true);
+
+  // Spotify-style lyrics: follow the newest line unless the user scrolled up to read.
+  useEffect(() => {
+    const el = lyrics.current;
+    if (el && following) el.scrollTop = el.scrollHeight;
+  }, [feed, following]);
+
+  const onLyricsScroll = () => {
+    const el = lyrics.current;
+    if (el) setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_THRESHOLD);
+  };
 
   const disconnect = useCallback(async (keepalive = false) => {
     const current = stream.current;
@@ -130,90 +148,140 @@ export default function Companion() {
   }
 
   return (
-    <main className="page">
-      <div className="bar">
-        <h1>📱 Checagem ao Vivo</h1>
-        <span className="spacer" />
-        <span className="small muted">
-          <span className={`dot ${liveConnected ? 'on' : ''}`} aria-hidden />
-          {liveConnected ? 'Checagens ao vivo' : 'Sem conexão com o servidor de checagem'}
+    <>
+      <header className="topbar">
+        <span className="brand">
+          <span className="brand__mark">
+            <ScanSearch size={18} aria-hidden />
+          </span>
+          Checagem ao Vivo
         </span>
-      </div>
+        <span className="spacer" />
+        <span className="chip" title={liveConnected ? 'Recebendo checagens ao vivo' : 'Sem conexão com o servidor de checagem'}>
+          <span className={`dot ${liveConnected ? 'dot--on' : ''}`} aria-hidden />
+          {liveConnected ? 'Ao vivo' : 'Offline'}
+        </span>
+      </header>
 
-      {error && (
-        <p className="notice error" role="alert">
-          {error}
-        </p>
-      )}
-
-      <div className="two">
-        <section className="panel stack" aria-labelledby="legendas">
-          <div className="bar" style={{ marginBottom: 0 }}>
+      <main className="companion">
+        <section className="companion__lyrics" aria-labelledby="legendas">
+          <div className="section-title">
             <h2 id="legendas">Legendas</h2>
             <span className="spacer" />
-            {phase === 'connected' ? (
-              <button onClick={() => void disconnect().then(() => setPhase('idle'))}>Desconectar</button>
+            {phase === 'connected' && service ? (
+              <>
+                <span className="chip" title="Pareamento simulado">
+                  <Link2 size={14} aria-hidden />
+                  {service.serviceName}
+                </span>
+                <IconButton label="Desconectar da TV" onClick={() => void disconnect().then(() => setPhase('idle'))}>
+                  <Unplug size={18} />
+                </IconButton>
+              </>
             ) : (
-              <button className="primary" onClick={() => void connect()} disabled={phase === 'connecting'}>
+              <button className="btn btn--ghost" onClick={() => void connect()} disabled={phase === 'connecting'}>
+                {phase === 'connecting' ? <LoaderCircle size={16} className="spin" aria-hidden /> : <Plug size={16} aria-hidden />}
                 {phase === 'connecting' ? 'Conectando…' : 'Conectar à TV'}
               </button>
             )}
           </div>
-          {phase === 'connected' && service && (
-            <p className="small muted">
-              Pareado com <strong>{service.serviceName}</strong> <span className="mock">pareamento simulado</span>
+
+          {error && (
+            <p className="notice notice--error" role="alert" style={{ marginBottom: 'var(--s-4)' }}>
+              <CircleAlert size={18} aria-hidden />
+              {error}
             </p>
           )}
-          {phase === 'lost' && <p className="notice error">TV desconectada. Conecte de novo.</p>}
-          {phase !== 'connected' && phase !== 'lost' && feed.length === 0 && (
-            <p className="muted">Conecte-se à TV para acompanhar as legendas.</p>
+          {phase === 'lost' && (
+            <p className="notice notice--error" role="alert" style={{ marginBottom: 'var(--s-4)' }}>
+              <Unplug size={18} aria-hidden />
+              TV desconectada.
+              <button className="btn btn--ghost" onClick={() => void connect()}>
+                Reconectar
+              </button>
+            </p>
           )}
-          {phase === 'connected' && feed.length === 0 && <p className="muted">Aguardando legendas… dê play na TV.</p>}
-          <ol className="feed" aria-live="polite">
-            {feed.map((cue) => (
-              <li key={cue.cueId}>{cue.text}</li>
-            ))}
-          </ol>
-          <button className="primary big" onClick={() => void listClaims()} disabled={!service || feed.length === 0 || listingBusy}>
-            📋 Listar afirmações
-          </button>
-          <p className="small muted">Lista as afirmações checáveis do último minuto. Toque em uma para verificá-la.</p>
+
+          <div className="lyrics" ref={lyrics} onScroll={onLyricsScroll} aria-live="polite">
+            {feed.length === 0 ? (
+              <p className="lyrics__empty">
+                {phase === 'connected' ? 'Aguardando legendas… dê play na TV.' : 'Conecte-se à TV para acompanhar as legendas.'}
+              </p>
+            ) : (
+              feed.map((cue, i) => (
+                <p key={cue.cueId} className={`lyrics__line ${i === feed.length - 1 ? 'lyrics__line--current' : ''}`}>
+                  {cue.text}
+                </p>
+              ))
+            )}
+          </div>
+          {!following && feed.length > 0 && (
+            <div style={{ position: 'relative' }}>
+              <button className="btn back-live" style={{ bottom: 'var(--s-3)' }} onClick={() => setFollowing(true)}>
+                <ArrowDown size={16} aria-hidden />
+                Voltar ao vivo
+              </button>
+            </div>
+          )}
+
+          <div className="actionbar">
+            <button className="btn btn--primary btn--large" onClick={() => void listClaims()} disabled={!service || feed.length === 0 || listingBusy}>
+              {listingBusy ? <LoaderCircle size={20} className="spin" aria-hidden /> : <ListChecks size={20} aria-hidden />}
+              {listingBusy ? 'Listando afirmações…' : 'Listar afirmações'}
+            </button>
+            <p className="hint small text-3">Lista as afirmações checáveis do último minuto. Toque em uma para verificá-la.</p>
+          </div>
         </section>
 
-        <section className="stack" aria-labelledby="afirmacoes">
-          <h2 id="afirmacoes">Afirmações</h2>
-          {listingBusy && (
-            <p className="notice" role="status">
-              Listando afirmações…
-            </p>
-          )}
-          {listingError && (
-            <p className="notice error" role="alert">
-              Erro ao listar{listingError.error ? `: ${listingError.error}` : ''}.{' '}
-              <button onClick={() => void listClaims()}>Tentar de novo</button>
-            </p>
-          )}
-          {listingEmpty && (
-            <p className="notice" role="status">
-              Nenhuma afirmação checável neste trecho.
-            </p>
-          )}
-          {cards.length === 0 && listing.length === 0 && (
-            <p className="muted">Toque em “Listar afirmações” para ver o que foi dito de checável.</p>
-          )}
-          {groups.map((group) => (
-            <div key={group.segmentStart}>
-              <h3 className="segment-title">{formatSegment(group.segmentStart)}</h3>
-              <ul className="claims">
-                {group.items.map((item) => (
-                  <ClaimItem key={item.claim.id} item={item} onVerify={(id) => void verify(id)} />
-                ))}
-              </ul>
+        <section aria-labelledby="afirmacoes">
+          <div className="section-title">
+            <h2 id="afirmacoes">Afirmações</h2>
+            {cards.length > 0 && <span className="chip tabular">{cards.length}</span>}
+          </div>
+
+          <div className="stack">
+            {listingError && (
+              <p className="notice notice--error" role="alert">
+                <CircleAlert size={18} aria-hidden />
+                Erro ao listar{listingError.error ? `: ${listingError.error}` : ''}.
+                <button className="btn btn--ghost" onClick={() => void listClaims()}>
+                  <RotateCcw size={16} aria-hidden />
+                  Tentar de novo
+                </button>
+              </p>
+            )}
+            {listingEmpty && (
+              <p className="notice" role="status">
+                <ListChecks size={18} aria-hidden />
+                Nenhuma afirmação checável neste trecho.
+              </p>
+            )}
+            {cards.length === 0 && listing.length === 0 && (
+              <div className="empty">
+                <ListChecks size={28} aria-hidden />
+                <p style={{ marginTop: 'var(--s-3)' }}>Toque em “Listar afirmações” para ver o que foi dito de checável.</p>
+              </div>
+            )}
+
+            <div>
+              {groups.map((group) => (
+                <div key={group.segmentStart} className="chapter">
+                  <div className="chapter__head">
+                    <span className="chip tabular">{formatSegment(group.segmentStart)}</span>
+                  </div>
+                  <ul className="claims">
+                    {group.items.map((item) => (
+                      <ClaimItem key={item.claim.id} item={item} onVerify={(id) => void verify(id)} />
+                    ))}
+                  </ul>
+                </div>
+              ))}
             </div>
-          ))}
-          <p className="small muted">Vereditos da IA ficam como “provisório” até um checador humano confirmar.</p>
+
+            <p className="small text-3">Vereditos da IA ficam como provisórios até um checador humano confirmar.</p>
+          </div>
         </section>
-      </div>
-    </main>
+      </main>
+    </>
   );
 }

@@ -1,55 +1,51 @@
 import type { ClaimWithVerification } from '@checagem/shared';
-import { statusLabel, verdictLabel } from '@/lib/cards';
+import { verdictLabel } from '@/lib/cards';
+import { NamedIcon, StateIcon } from './ui/icons';
+import { SourceChips } from './ui/source-chip';
+import StatusBadge from './ui/status-badge';
+import VerdictBadge from './ui/verdict-badge';
 
 /**
- * One listed claim. Unverified (or failed) claims are buttons: a tap asks for the check.
- * Once there is a verdict, the item opens into the verdict, explanation and sources.
+ * One listed claim, as a chapter row: a state icon, the claim and the speaker's words.
+ * Unverified or failed claims offer "Verificar"; a verdict opens in place.
  */
 export default function ClaimItem({ item, onVerify }: { item: ClaimWithVerification; onVerify: (claimId: string) => void }) {
   const { claim, verification: v } = item;
-  const clickable = v.status === 'nao_verificada' || v.status === 'erro';
   const decided = v.status === 'provisorio' || v.status === 'confirmado';
-  const label = verdictLabel(v.verdict);
-
-  const body = (
-    <>
-      <span className="claim-text">{claim.text}</span>
-      {claim.quote && <span className="claim-quote">“{claim.quote}”</span>}
-      <span className="claim-state">
-        {decided && (
-          <span className="verdict">
-            <span aria-hidden>{label.icon}</span>
-            {label.text}
-          </span>
-        )}
-        <span className="chip">{statusLabel(v.status, v.by)}</span>
-      </span>
-    </>
-  );
+  const canVerify = v.status === 'nao_verificada' || v.status === 'erro';
+  const tone = decided ? (v.verdict ?? 'none') : v.status;
 
   return (
-    <li className={`claim ${decided ? (v.verdict ?? 'none') : v.status}`}>
-      {clickable ? (
-        <button type="button" className="claim-button" onClick={() => onVerify(claim.id)}>
-          {body}
-        </button>
-      ) : (
-        <div className="claim-body" aria-live="polite">
-          {body}
+    <li className="claim">
+      <div className="claim__row">
+        <span className={`claim__icon claim__icon--${tone}`}>
+          {decided ? (
+            <NamedIcon name={verdictLabel(v.verdict).icon} size={18} strokeWidth={2.25} />
+          ) : (
+            <StateIcon status={v.status} size={18} />
+          )}
+        </span>
+        <div>
+          <p className="claim__text">{claim.text}</p>
+          {claim.quote && <p className="claim__quote">“{claim.quote}”</p>}
+          {v.status === 'verificando' && <p className="claim__quote">Pesquisando fontes…</p>}
+          {v.status === 'erro' && <p className="claim__error">{v.error ?? 'A verificação falhou.'}</p>}
         </div>
-      )}
-      {v.status === 'erro' && v.error && <p className="small" style={{ color: 'var(--bad)', margin: '0.35rem 0 0' }}>{v.error}</p>}
-      {decided && v.explanation && <p className="small">{v.explanation}</p>}
-      {decided && v.sources.length > 0 && (
-        <ul className="sources">
-          {v.sources.map((s) => (
-            <li key={s.url}>
-              <a href={s.url} target="_blank" rel="noopener noreferrer">
-                {s.title}
-              </a>
-            </li>
-          ))}
-        </ul>
+        {canVerify && (
+          <button type="button" className="btn btn--ghost" onClick={() => onVerify(claim.id)}>
+            {v.status === 'erro' ? 'Tentar de novo' : 'Verificar'}
+          </button>
+        )}
+      </div>
+      {decided && (
+        <div className="claim__detail" aria-live="polite">
+          <div className="row" style={{ flexWrap: 'wrap', gap: 'var(--s-3)' }}>
+            <VerdictBadge verdict={v.verdict} />
+            <StatusBadge status={v.status} by={v.by} />
+          </div>
+          {v.explanation && <p>{v.explanation}</p>}
+          <SourceChips sources={v.sources} />
+        </div>
       )}
     </li>
   );
