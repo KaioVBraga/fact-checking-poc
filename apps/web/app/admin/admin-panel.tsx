@@ -8,6 +8,7 @@ import { formatSourcesText, parseSourcesText } from '@/lib/sources-text';
 import { useLive } from '@/lib/use-live';
 
 const STATUS_NAMES: Record<VerificationStatus, string> = {
+  nao_verificada: 'Não verificada',
   verificando: 'Verificando',
   provisorio: 'Provisório',
   confirmado: 'Confirmado',

@@ -121,6 +121,8 @@ export class ProviderService implements OnModuleInit {
       windowKey: window.windowKey,
       cueHashes: window.cueHashes,
       text,
+      quote: '',
+      segmentStart: 0,
       createdAt: now(),
     };
     const verification: Verification = {

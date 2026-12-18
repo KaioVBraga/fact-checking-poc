@@ -10,6 +10,8 @@ const claim: Claim = {
   windowKey: 'a,b',
   cueHashes: ['a', 'b'],
   text: 'afirmação',
+  quote: 'afirmação',
+  segmentStart: 0,
   createdAt: '2026-12-13T00:00:00.000Z',
 };
 const verification: Verification = {

@@ -17,10 +17,11 @@ export const VERDICTS = ['verdadeiro', 'falso', 'impreciso', 'sem_evidencia'] as
 export type Verdict = (typeof VERDICTS)[number];
 
 /**
- * verificando → provisorio (AI done) → confirmado | rejeitado (a person decided).
+ * nao_verificada (extracted, nobody asked to verify yet) → verificando → provisorio (AI done)
+ * → confirmado | rejeitado (a person decided).
  * erro: the AI failed; shown as an error, never as a verdict.
  */
-export const VERIFICATION_STATUSES = ['verificando', 'provisorio', 'confirmado', 'rejeitado', 'erro'] as const;
+export const VERIFICATION_STATUSES = ['nao_verificada', 'verificando', 'provisorio', 'confirmado', 'rejeitado', 'erro'] as const;
 export type VerificationStatus = (typeof VERIFICATION_STATUSES)[number];
 
 export interface Source {
@@ -35,6 +36,10 @@ export interface Claim {
   windowKey: string;
   cueHashes: string[];
   text: string;
+  /** The speaker's words, as they appear in the subtitles ('' for older data). */
+  quote: string;
+  /** Start (seconds) of the 30 s segment the claim was listed from (0 for older data). */
+  segmentStart: number;
   createdAt: string;
 }
 

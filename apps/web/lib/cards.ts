@@ -90,6 +90,8 @@ export function verdictLabel(verdict: Verdict | null): { text: string; icon: str
 
 export function statusLabel(status: VerificationStatus, by: Verification['by']): string {
   switch (status) {
+    case 'nao_verificada':
+      return 'Não verificada — toque para verificar';
     case 'verificando':
       return 'Verificando…';
     case 'provisorio':

@@ -8,6 +8,8 @@ const claim = (id: string, windowKey = 'w1'): Claim => ({
   windowKey,
   cueHashes: ['h'],
   text: `afirmação ${id}`,
+  quote: `afirmação ${id}`,
+  segmentStart: 0,
   createdAt: '2026-12-13T00:00:00.000Z',
 });
 const verification = (id: string, claimId: string, over: Partial<Verification> = {}): Verification => ({
