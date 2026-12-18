@@ -18,8 +18,10 @@ export class AdminService {
     private readonly live: LiveService,
   ) {}
 
+  /** The review queue. Without a status, claims nobody asked to verify (nao_verificada) are left out. */
   list(status?: VerificationStatus): ClaimWithVerification[] {
-    return this.store.listVerifications(status).flatMap((verification) => {
+    const verifications = this.store.listVerifications(status).filter((v) => status || v.status !== 'nao_verificada');
+    return verifications.flatMap((verification) => {
       const claim = this.store.getClaim(verification.claimId);
       return claim ? [{ claim, verification }] : [];
     });
@@ -32,8 +34,10 @@ export class AdminService {
 
     const verdict = edit.verdict ?? current.verdict;
     let status = edit.status ?? current.status;
-    // A person giving a verdict to a check that failed or is still running makes it provisional.
-    if (!edit.status && edit.verdict && (status === 'erro' || status === 'verificando')) status = 'provisorio';
+    // A person giving a verdict to a check that failed, is running or was never verified makes it provisional.
+    if (!edit.status && edit.verdict && (status === 'erro' || status === 'verificando' || status === 'nao_verificada')) {
+      status = 'provisorio';
+    }
     if ((status === 'confirmado' || status === 'provisorio') && !verdict) {
       throw new BadRequestException('Defina um veredito antes de confirmar ou publicar esta verificação');
     }

@@ -8,7 +8,7 @@ import { formatSourcesText, parseSourcesText } from '@/lib/sources-text';
 import { useLive } from '@/lib/use-live';
 
 const STATUS_NAMES: Record<VerificationStatus, string> = {
-  nao_verificada: 'Não verificada',
+  nao_verificada: 'Não verificadas (extraídas)',
   verificando: 'Verificando',
   provisorio: 'Provisório',
   confirmado: 'Confirmado',
@@ -63,7 +63,7 @@ export default function AdminPanel() {
         <label className="small">
           Situação{' '}
           <select value={filter} onChange={(e) => setFilter(e.target.value as VerificationStatus | '')}>
-            <option value="">Todas</option>
+            <option value="">Para revisão (todas exceto não verificadas)</option>
             {VERIFICATION_STATUSES.map((s) => (
               <option key={s} value={s}>
                 {STATUS_NAMES[s]}
